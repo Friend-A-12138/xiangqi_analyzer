@@ -19,6 +19,8 @@ from .board_view import build_board_view
 from .board_render import (board_cell_size, board_point, original_cell_size,
                            to_original)
 from .onnx_runtime import CPU_PROVIDER, configure_onnx_runtime
+from .side_inference import (AUTO_WINDOW, SideStabilizer,
+                             infer_user_side_from_geometry)
 from .xiangqi_notation import move_to_chinese, square_to_rowcol
 
 # 配置日志
@@ -569,6 +571,12 @@ class XiangqiAnalyzer:
         self.detector_inverted = detector_inverted
         self.player_side = player_side if player_side in ('red', 'black', 'auto') else 'red'
         self.uci_options = dict(uci_options or {})
+
+        # auto 模式：本帧实际生效的执子（red/black），首帧立即生效，切换需连续 3 帧
+        self._effective_side = self.player_side if self.player_side in ('red', 'black') else None
+        self._side_stabilizer = (SideStabilizer(AUTO_WINDOW)
+                                 if self.player_side == 'auto' else None)
+        logger.info(f"分析器初始化: player_side={self.player_side}")
         
         # 初始化检测器（内部完成 provider 选择与回退）
         self.detector = ChessboardDetector(pose_model_path, classifier_model_path,
@@ -611,7 +619,10 @@ class XiangqiAnalyzer:
             # 统一成 FEN 顺序（第0行黑方底线），再按我方执子生成显示方向
             board = self._layout_to_board(layout_pgn)
             fen = self._board_to_fen(board)
-            board_view = build_board_view(board, self.player_side)
+
+            # 显式 red/black 直接使用；auto 按原图几何推断（带连续帧迟滞）
+            effective_side = self._resolve_player_side(detect_result, board)
+            board_view = build_board_view(board, effective_side)
             
             # 启动引擎并分析
             self._ensure_engine_started()
@@ -654,7 +665,8 @@ class XiangqiAnalyzer:
                 'detect_time': detect_result.get('detect_time', 0.0),
                 'time_info': detect_result.get('time_info', ''),
                 'occluded_count': detect_result.get('occluded_count', 0),
-                'player_side': self.player_side,
+                'player_side': effective_side,
+                'player_side_mode': self.player_side,
                 'best_move': best_move,
                 'best_move_cn': notation['text'] if notation and notation['ok'] else None,
                 'move_note': notation,
@@ -738,15 +750,64 @@ class XiangqiAnalyzer:
             logger.warning(f"箭头坐标计算失败: {e}")
             return None
 
-    def _side_to_move(self) -> Optional[str]:
-        """根据我方执子返回 FEN 中的走子方
-        
+    def _resolve_player_side(self, detect_result: Dict, board: List[List[str]]) -> str:
+        """解析本帧实际生效的执子
+
+        - 显式 red/black：直接返回，不做推断
+        - auto：用原图几何（红帅/黑将投影回原图后的 y）判断用户方；
+          首帧有效推断立即生效，之后需连续 AUTO_WINDOW 帧一致才切换
+
+        Args:
+            detect_result: 检测结果（含 keypoints / board_corners）
+            board: FEN 顺序的棋盘（红方在下）
+
         Returns:
-            str: 'w' 表示红方走，'b' 表示黑方走，None 表示交给引擎按局面推断
+            str: 'red' 或 'black'
         """
-        if self.player_side == 'red':
+        if self.player_side in ('red', 'black'):
+            self._effective_side = self.player_side
+            return self.player_side
+
+        if self._side_stabilizer is None:
+            self._side_stabilizer = SideStabilizer(AUTO_WINDOW)
+
+        previous = self._effective_side
+        inferred = infer_user_side_from_geometry(
+            board, detect_result.get('keypoints'), detect_result.get('board_corners'))
+        effective = self._side_stabilizer.update(inferred)
+
+        if inferred is not None:
+            side_cn = '红' if inferred == 'red' else '黑'
+            where = '上方' if inferred == 'black' else '下方'
+            if effective == inferred:
+                logger.info(f"自动判断为执{side_cn}（原始红帅在{where}）")
+            else:
+                logger.info(f"自动判断候选为执{side_cn}（原始红帅在{where}，"
+                            f"连续 {self._side_stabilizer.count}/"
+                            f"{self._side_stabilizer.window} 帧）")
+
+        if effective is None:
+            logger.warning("自动判断失败：无法从原图定位红帅/黑将，暂按执红处理")
+            effective = 'red'
+        elif previous is not None and effective != previous:
+            prev_cn = '红' if previous == 'red' else '黑'
+            side_cn = '红' if effective == 'red' else '黑'
+            logger.info(f"自动判断切换执子: {prev_cn} -> {side_cn}"
+                        f"（连续{self._side_stabilizer.window}帧一致）")
+
+        self._effective_side = effective
+        return effective
+
+    def _side_to_move(self) -> Optional[str]:
+        """根据实际生效的我方执子返回 FEN 中的走子方
+
+        Returns:
+            str: 'w' 表示红方走，'b' 表示黑方走；显式/auto 尚未解析时为 None
+        """
+        side = getattr(self, '_effective_side', None) or self.player_side
+        if side == 'red':
             return 'w'
-        if self.player_side == 'black':
+        if side == 'black':
             return 'b'
         return None
     

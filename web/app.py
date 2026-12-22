@@ -195,7 +195,7 @@ def get_analyzer():
             uci_options=analysis_config.get('uci_options'),
             onnx_providers=analysis_config.get('onnx_providers')
         )
-        logger.info("✅ 分析器已按需初始化")
+        logger.info(f"✅ 分析器已按需初始化 (player_side={analysis_config.get('player_side')})")
         return analyzer, None
 
     except Exception as e:
@@ -700,7 +700,7 @@ def start_analysis():
         analysis_thread = threading.Thread(target=analysis_loop, daemon=True)
         analysis_thread.start()
         
-        logger.info("分析已启动")
+        logger.info(f"分析已启动 (player_side={analysis_config.get('player_side')})")
         return jsonify({'success': True})
         
     except Exception as e:
