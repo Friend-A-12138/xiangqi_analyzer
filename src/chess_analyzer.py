@@ -7,6 +7,7 @@ import cv2
 import numpy as np
 import subprocess
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Tuple, List, Optional, Dict
@@ -14,6 +15,13 @@ import time
 import logging
 from datetime import datetime
 from .chess_validator import ChessboardValidator, CATEGORY_MAP, CATEGORY_MAP_REVERSE
+from .board_view import build_board_view
+from .board_render import (board_cell_size, board_point, original_cell_size,
+                           to_original)
+from .onnx_runtime import CPU_PROVIDER, configure_onnx_runtime
+from .side_inference import (AUTO_WINDOW, SideStabilizer,
+                             infer_user_side_from_geometry)
+from .xiangqi_notation import move_to_chinese, square_to_rowcol
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -26,9 +34,26 @@ core_package_path = project_root / "Chinese_Chess_Recognition"
 if str(core_package_path) not in sys.path:
     sys.path.insert(0, str(core_package_path))
 
+
+def parse_time_info(time_info) -> float:
+    """把检测器返回的耗时描述解析为秒数
+
+    Args:
+        time_info: 检测器返回的耗时，可能是数字或"推理用时: 0.45s"这类字符串
+
+    Returns:
+        float: 耗时秒数，无法解析时返回 0.0
+    """
+    if isinstance(time_info, (int, float)):
+        return float(time_info)
+
+    match = re.search(r'(\d+(?:\.\d+)?)', str(time_info or ''))
+    return float(match.group(1)) if match else 0.0
+
 # 现在可以安全导入
 try:
     from core.chessboard_detector import ChessboardDetector as OriginalDetector
+    from core.helper_4_kpt import extract_chessboard
     CORE_AVAILABLE = True
 except Exception as e:
     CORE_AVAILABLE = False
@@ -39,19 +64,22 @@ except Exception as e:
 class PikafishEngine:
     """Pikafish引擎封装类，支持UCI协议交互"""
 
-    def __init__(self, engine_path: str, timeout: int = 10):
+    def __init__(self, engine_path: str, timeout: int = 10,
+                 uci_options: Optional[Dict[str, int]] = None):
         """
         初始化引擎
 
         Args:
             engine_path: pikafish.exe的完整路径
             timeout: 引擎响应超时时间（秒）
+            uci_options: 启动后要下发的 UCI 选项，如 {"Threads": 14, "Hash": 512}
         """
         self.engine_path = Path(engine_path)
         if not self.engine_path.exists():
             raise FileNotFoundError(f"找不到Pikafish引擎: {engine_path}")
 
         self.timeout = timeout
+        self.uci_options = dict(uci_options or {})
         self.process = None
         self.crash_count = 0  # 新增：追踪连续崩溃次数
         self._start_engine()
@@ -85,6 +113,12 @@ class PikafishEngine:
             # 初始化UCI
             self._send_command("uci")
             self._wait_for_response("uciok")
+
+            # 下发引擎选项（线程数/哈希等），提升搜索速度
+            for name, value in self.uci_options.items():
+                self._send_command(f"setoption name {name} value {value}")
+            if self.uci_options:
+                logger.info(f"引擎选项已设置: {self.uci_options}")
 
             # 设置中国象棋变体
             self._send_command("setoption name UCI_Variant value xiangqi")
@@ -157,7 +191,8 @@ class PikafishEngine:
 
         raise TimeoutError(f"引擎响应超时（{max_time}秒）")
 
-    def get_best_move(self, fen: str, think_time: int = 8000, depth: int = None) -> dict:
+    def get_best_move(self, fen: str, think_time: int = 8000, depth: int = None,
+                      side_to_move: str = None) -> dict:
         """
         获取最佳走法，增加健壮性处理
 
@@ -165,6 +200,7 @@ class PikafishEngine:
             fen: FEN格式棋盘字符串（不含轮到哪方，需要手动添加）
             think_time: 思考时间（毫秒）
             depth: 搜索深度（可选，如果设置则覆盖think_time）
+            side_to_move: 走子方 ('w'红 / 'b'黑)，为 None 时自动推断
 
         Returns:
             dict: 包含best_move, score, pv等信息
@@ -184,14 +220,9 @@ class PikafishEngine:
             self._send_command("isready")
             self._wait_for_response("readyok")
 
-            # 自动判断执棋颜色
-            rows = fen.split('/')
-            my_color_is_red = any('K' in row for row in rows[:5])
-            if my_color_is_red:
-                logger.info("用户执红棋")
-            else:
-                logger.info("用户执黑棋")
-            engine_turn = 'w' if my_color_is_red else 'b'
+            engine_turn = side_to_move if side_to_move in ('w', 'b') \
+                else self._infer_side_to_move(fen)
+            logger.info(f"引擎按{'红' if engine_turn == 'w' else '黑'}方走子分析")
 
             full_fen = f"{fen} {engine_turn} - - 0 1"
             self._send_command(f"position fen {full_fen}")
@@ -271,6 +302,21 @@ class PikafishEngine:
                 "error": str(e)
             }
 
+    def _infer_side_to_move(self, fen: str) -> str:
+        """在调用方未指定走子方时，按红帅位置推断
+
+        Args:
+            fen: FEN 棋盘字符串
+
+        Returns:
+            str: 'w' 或 'b'
+        """
+        rows = fen.split('/')
+        red_at_top = any('K' in row for row in rows[:5])
+        logger.warning("未指定走子方，按红帅位置推断为"
+                       f"{'黑' if red_at_top else '红'}方走子")
+        return 'b' if red_at_top else 'w'
+
     def quit(self):
         """安全关闭引擎"""
         if self.process and self.process.poll() is None:
@@ -286,55 +332,115 @@ class PikafishEngine:
 class ChessboardDetector:
     """棋盘检测器包装类"""
     
-    def __init__(self, pose_model_path: str, full_classifier_model_path: str):
+    def __init__(self, pose_model_path: str, full_classifier_model_path: str,
+                 onnx_providers=None):
         """
         初始化检测器
         
         Args:
             pose_model_path: 姿态检测模型路径
             full_classifier_model_path: 棋子分类模型路径
+            onnx_providers: ONNX Runtime provider 列表，默认 CUDA -> CPU
         """
+        self.provider_info = None
+
         try:
             if not CORE_AVAILABLE:
                 raise RuntimeError("无法初始化：Chinese_Chess_Recognition 模块不可用")
 
-            self.detector = OriginalDetector(
-                pose_model_path=pose_model_path,
-                full_classifier_model_path=full_classifier_model_path
-            )
+            # 子模块内部直接调用 onnxruntime.InferenceSession，这里统一注入 provider
+            self.provider_info = configure_onnx_runtime(onnx_providers)
+
+            try:
+                self.detector = OriginalDetector(
+                    pose_model_path=pose_model_path,
+                    full_classifier_model_path=full_classifier_model_path
+                )
+            except Exception as e:
+                effective = self.provider_info.get('effective') or []
+                if any(name != CPU_PROVIDER for name in effective):
+                    logger.warning(f"GPU 会话创建失败，回退到 CPU: {e}")
+                    self.provider_info = configure_onnx_runtime([CPU_PROVIDER])
+                    self.detector = OriginalDetector(
+                        pose_model_path=pose_model_path,
+                        full_classifier_model_path=full_classifier_model_path
+                    )
+                else:
+                    raise
 
             # 初始化校验器
             self.validator = ChessboardValidator()
-            self.enable_red_flip = True  # 翻转开关
+            # 颜色启发式修正误判较多，默认关闭，仅保留开关供调试
+            self.enable_red_flip = False
 
+            self._log_session_providers()
             logger.info("✅ 棋盘检测器初始化完成")
             
-        except ImportError as e:
+        except (ImportError, RuntimeError) as e:
             logger.warning(f"无法导入原始检测器: {e}")
-            logger.info("使用模拟检测器进行测试")
+            logger.warning("使用模拟检测器（仅用于链路验证，识别结果不可信）")
             self.detector = None
             self.validator = None
+            self.enable_red_flip = False
+
+    def _log_session_providers(self):
+        """打印两个模型实际生效的 provider"""
+        sessions = {}
+
+        for name, module in (('pose', getattr(self.detector, 'pose', None)),
+                             ('classifier', getattr(self.detector, 'full_classifier', None))):
+            session = getattr(module, 'session', None)
+            if session is not None:
+                providers = session.get_providers()
+                sessions[name] = providers
+                logger.info(f"{name} 模型实际 provider: {providers}")
+
+        if sessions and self.provider_info is not None:
+            self.provider_info['sessions'] = sessions
 
     def detect(self, image: np.ndarray) -> Optional[Dict]:
         """
         检测棋盘
-        
+
         Args:
-            image: 输入图像
-            
+            image: 输入图像，BGR 格式（与 OpenCV 读取、截图保持一致）
+
         Returns:
-            检测结果字典
+            检测结果字典，其中的图像字段同样是 BGR 格式
         """
         if self.detector is None:
             # 返回模拟数据用于测试
             return self._generate_mock_result(image)
         
         try:
-            result = self.detector.pred_detect_board_and_classifier(image)
-            if result is None:
-                return None
-                
-            original_with_keypoints, transformed_board, cell_labels_str, scores, time_info = result
+            # 原始检测器按 RGB 训练，这里统一转换，否则红黑棋子颜色会颠倒
+            image_rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
+            start_time = time.time()
+
+            keypoints = None
+            board_corners = None
+
+            try:
+                # 拆开调用以便保留棋盘四角，箭头才能映射回原图
+                keypoints, keypoint_scores = self.detector.pred_keypoints(
+                    cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR))
+                original_rgb = self.detector.pose.draw_pred(
+                    img=image_rgb.copy(), keypoints=keypoints, scores=keypoint_scores)
+                transformed_board, cell_labels_str, scores, board_corners = \
+                    self._warp_and_classify(image_rgb, keypoints)
+                time_info = f"推理用时: {time.time() - start_time:.2f}s"
+
+            except Exception as exc:
+                logger.warning(f"关键点提取失败，回退到默认检测流程: {exc}")
+                result = self.detector.pred_detect_board_and_classifier(image_rgb)
+                if not result or result[0] is None:
+                    logger.warning("检测器未返回有效结果，可能图片中没有完整棋盘")
+                    return None
+                original_rgb, transformed_board, cell_labels_str, scores, time_info = result
+
+            # 检测器输出为 RGB，转回 BGR 供颜色校验和前端显示
+            original_bgr = cv2.cvtColor(original_rgb, cv2.COLOR_RGB2BGR)
+            transformed_bgr = cv2.cvtColor(transformed_board, cv2.COLOR_RGB2BGR)
 
             # 1. 解析为二维完整名称
             layout_2d_short = [list(row) for row in cell_labels_str.strip().split('\n')]
@@ -343,7 +449,7 @@ class ChessboardDetector:
 
             # 2. 调用校验器（只检测，不修改）
             validation_report = self.validator.validate_per_cell_red(
-                transformed_board, layout_2d_full, scores
+                transformed_bgr, layout_2d_full, scores
             )
 
             # 3. 如果开关打开，执行硬翻转
@@ -371,17 +477,39 @@ class ChessboardDetector:
                 scores = corrected_scores
 
             return {
-                'original_with_keypoints': original_with_keypoints,
-                'transformed_board': transformed_board,
+                'original_with_keypoints': original_bgr,
+                'transformed_board': transformed_bgr,
                 'cell_labels_str': cell_labels_str,
                 'scores': scores,
-                'time_info': time_info,
-                'validation_report': validation_report if self.validator else None
+                'detect_time': parse_time_info(time_info),
+                'time_info': str(time_info),
+                'occluded_count': cell_labels_str.count('x'),
+                'validation_report': validation_report if self.validator else None,
+                'keypoints': None if keypoints is None else np.asarray(keypoints, dtype=float).tolist(),
+                'board_corners': None if board_corners is None else np.asarray(board_corners, dtype=float).tolist()
             }
             
         except Exception as e:
             logger.error(f"检测失败: {e}")
             return None
+
+    def _warp_and_classify(self, image_rgb: np.ndarray, keypoints: np.ndarray):
+        """棋盘透视变换并做棋子分类
+
+        Args:
+            image_rgb: RGB 原图
+            keypoints: 棋盘四角的关键点（A0, A8, J0, J8）
+
+        Returns:
+            tuple: (棋盘图, 布局字符串, 置信度, 棋盘图四角坐标)
+        """
+        transformed_image, _transformed_keypoints, board_corners = \
+            extract_chessboard(img=image_rgb, keypoints=keypoints)
+
+        _, _, scores, layout_str = self.detector.full_classifier.pred(
+            transformed_image, is_rgb=True)
+
+        return transformed_image, layout_str, scores, board_corners
     
     def _generate_mock_result(self, image: np.ndarray) -> Dict:
         """生成模拟检测结果用于测试"""
@@ -411,7 +539,12 @@ class ChessboardDetector:
             'transformed_board': image,
             'cell_labels_str': cell_labels_str,
             'scores': scores,
-            'time_info': time_info
+            'detect_time': time_info,
+            'time_info': str(time_info),
+            'occluded_count': 0,
+            'validation_report': None,
+            'keypoints': None,
+            'board_corners': None
         }
 
 
@@ -419,7 +552,9 @@ class XiangqiAnalyzer:
     """中国象棋分析器主类"""
     
     def __init__(self, engine_path: str, pose_model_path: str, classifier_model_path: str, 
-                 detector_inverted: bool = True):
+                 detector_inverted: bool = None, player_side: str = None,
+                 uci_options: Optional[Dict[str, int]] = None,
+                 onnx_providers: Optional[list] = None):
         """
         初始化分析器
         
@@ -427,13 +562,25 @@ class XiangqiAnalyzer:
             engine_path: Pikafish引擎路径
             pose_model_path: 姿态检测模型路径
             classifier_model_path: 棋子分类模型路径
-            detector_inverted: 检测器是否反转
+            detector_inverted: 已废弃，仅保留兼容；棋盘朝向改为按红帅位置自动判断
+            player_side: 我方执子 (red/black/auto)，为 None 时按红方处理
+            uci_options: 引擎启动时下发的 UCI 选项（Threads/Hash 等）
+            onnx_providers: ONNX Runtime provider 列表，默认 CUDA -> CPU
         """
         self.engine_path = engine_path
         self.detector_inverted = detector_inverted
+        self.player_side = player_side if player_side in ('red', 'black', 'auto') else 'red'
+        self.uci_options = dict(uci_options or {})
+
+        # auto 模式：本帧实际生效的执子（red/black），首帧立即生效，切换需连续 3 帧
+        self._effective_side = self.player_side if self.player_side in ('red', 'black') else None
+        self._side_stabilizer = (SideStabilizer(AUTO_WINDOW)
+                                 if self.player_side == 'auto' else None)
+        logger.info(f"分析器初始化: player_side={self.player_side}")
         
-        # 初始化检测器
-        self.detector = ChessboardDetector(pose_model_path, classifier_model_path)
+        # 初始化检测器（内部完成 provider 选择与回退）
+        self.detector = ChessboardDetector(pose_model_path, classifier_model_path,
+                                           onnx_providers=onnx_providers)
         
         # 初始化引擎（延迟初始化，需要时再启动）
         self.engine = None
@@ -443,7 +590,7 @@ class XiangqiAnalyzer:
     def _ensure_engine_started(self):
         """确保引擎已启动"""
         if self.engine is None:
-            self.engine = PikafishEngine(self.engine_path)
+            self.engine = PikafishEngine(self.engine_path, uci_options=self.uci_options)
     
     def analyze_image(self, image: np.ndarray, think_time: int = 2000) -> Optional[Dict]:
         """
@@ -468,27 +615,64 @@ class XiangqiAnalyzer:
             # 解析布局
             pgn_rows = detect_result['cell_labels_str'].strip().split('\n')
             layout_pgn = [list(row.strip()) for row in pgn_rows]
-            fen = self._board_layout_to_fen(layout_pgn)
+
+            # 统一成 FEN 顺序（第0行黑方底线），再按我方执子生成显示方向
+            board = self._layout_to_board(layout_pgn)
+            fen = self._board_to_fen(board)
+
+            # 显式 red/black 直接使用；auto 按原图几何推断（带连续帧迟滞）
+            effective_side = self._resolve_player_side(detect_result, board)
+            board_view = build_board_view(board, effective_side)
             
             # 启动引擎并分析
             self._ensure_engine_started()
             logger.info(f"🤖 引擎分析中（{think_time}ms）...")
             
-            analysis = self.engine.get_best_move(fen, think_time=think_time)
+            analysis = self.engine.get_best_move(
+                fen, think_time=think_time, side_to_move=self._side_to_move())
             
             if analysis.get("error"):
                 logger.error(f"引擎分析失败: {analysis['error']}")
                 return None
+
+            # 坐标走法翻译为中文记谱（拿不准的情况返回原因，不猜测）
+            best_move = analysis['best_move']
+            notation = None
+            if best_move:
+                side = {'w': 'red', 'b': 'black'}.get(self._side_to_move())
+                notation = move_to_chinese(board, best_move, side=side)
+                if notation['ok']:
+                    logger.info(f"📖 中文记谱: {notation['text']}")
+                else:
+                    logger.warning(f"中文记谱失败: {notation['error']}")
+
+            # 箭头坐标：棋盘图坐标 + 原图坐标（实时预览叠加用）
+            arrow = self._build_arrow(best_move, detect_result, board)
             
             # 组装最终结果
             final_result = {
                 'timestamp': datetime.now().isoformat(),
                 'fen': fen,
                 'layout_pgn': layout_pgn,
-                'layout_2d': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row] for row in layout_pgn],
+                'board': board,
+                'layout_2d': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row]
+                              for row in board],
+                'view': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row]
+                         for row in board_view['view']],
+                'squares_view': board_view['squares'],
+                'orientation': board_view['orientation'],
                 'scores': detect_result['scores'],
-                'detect_time': detect_result['time_info'],
-                'best_move': analysis['best_move'],
+                'detect_time': detect_result.get('detect_time', 0.0),
+                'time_info': detect_result.get('time_info', ''),
+                'occluded_count': detect_result.get('occluded_count', 0),
+                'player_side': effective_side,
+                'player_side_mode': self.player_side,
+                'best_move': best_move,
+                'best_move_cn': notation['text'] if notation and notation['ok'] else None,
+                'move_note': notation,
+                'arrow': arrow,
+                'keypoints': detect_result.get('keypoints'),
+                'board_corners': detect_result.get('board_corners'),
                 'score': analysis['score'],
                 'original_with_keypoints': detect_result['original_with_keypoints'],
                 'transformed_board': detect_result['transformed_board'],
@@ -502,26 +686,169 @@ class XiangqiAnalyzer:
             logger.error(f"分析失败: {e}")
             return None
     
-    def _board_layout_to_fen(self, layout_pgn: List[List[str]]) -> str:
-        """将10x9的PGN布局转换为FEN格式字符串"""
-        
-        # 如果检测器是反的，先翻转棋子颜色
-        if self.detector_inverted:
-            layout_pgn = [
-                [cell.swapcase() if cell.isalpha() else cell for cell in row]
-                for row in layout_pgn
-            ]
-        
-        # 反转行序（因为检测器返回的是从下往上）
-        reversed_layout = layout_pgn[::-1]
-        
-        # 生成标准FEN
+    def _build_arrow(self, move: Optional[str], detect_result: Dict,
+                     board: List[List[str]]) -> Optional[Dict]:
+        """计算走法箭头在棋盘图与原图中的坐标
+
+        Args:
+            move: UCI 走法
+            detect_result: 检测结果（含 keypoints / board_corners）
+            board: FEN 顺序的棋盘，用于判断走子方
+
+        Returns:
+            dict: 箭头坐标；缺少关键点或坐标越界时返回 None
+        """
+        if not move or len(move) < 4:
+            return None
+
+        keypoints = detect_result.get('keypoints')
+        corners = detect_result.get('board_corners')
+        if not keypoints or corners is None:
+            return None
+
+        try:
+            from_row, from_col = square_to_rowcol(move[:2])
+            to_row, to_col = square_to_rowcol(move[2:4])
+
+            start = board_point(from_row, from_col, corners)
+            end = board_point(to_row, to_col, corners)
+
+            piece = board[from_row][from_col]
+            side = 'red' if piece.isupper() else ('black' if piece.islower() else 'red')
+
+            board_image = detect_result.get('transformed_board')
+            board_size = list(board_image.shape[1::-1]) if board_image is not None else [0, 0]
+
+            arrow = {
+                'from_square': move[:2],
+                'to_square': move[2:4],
+                'side': side,
+                'board': {
+                    'from': start,
+                    'to': end,
+                    'size': board_size,
+                    'cell': board_cell_size(corners)
+                },
+                'original': None
+            }
+
+            original = to_original([start, end], keypoints, corners)
+            original_image = detect_result.get('original_with_keypoints')
+            if original and original_image is not None:
+                height, width = original_image.shape[:2]
+                arrow['original'] = {
+                    'from': original[0],
+                    'to': original[1],
+                    'size': [width, height],
+                    # 透视下原图格子大小随位置变化，这里取起点附近的一格
+                    'cell': original_cell_size(keypoints, corners, from_row, from_col) or 40.0
+                }
+
+            return arrow
+
+        except Exception as e:
+            logger.warning(f"箭头坐标计算失败: {e}")
+            return None
+
+    def _resolve_player_side(self, detect_result: Dict, board: List[List[str]]) -> str:
+        """解析本帧实际生效的执子
+
+        - 显式 red/black：直接返回，不做推断
+        - auto：用原图几何（红帅/黑将投影回原图后的 y）判断用户方；
+          首帧有效推断立即生效，之后需连续 AUTO_WINDOW 帧一致才切换
+
+        Args:
+            detect_result: 检测结果（含 keypoints / board_corners）
+            board: FEN 顺序的棋盘（红方在下）
+
+        Returns:
+            str: 'red' 或 'black'
+        """
+        if self.player_side in ('red', 'black'):
+            self._effective_side = self.player_side
+            return self.player_side
+
+        if self._side_stabilizer is None:
+            self._side_stabilizer = SideStabilizer(AUTO_WINDOW)
+
+        previous = self._effective_side
+        inferred = infer_user_side_from_geometry(
+            board, detect_result.get('keypoints'), detect_result.get('board_corners'))
+        effective = self._side_stabilizer.update(inferred)
+
+        if inferred is not None:
+            side_cn = '红' if inferred == 'red' else '黑'
+            where = '上方' if inferred == 'black' else '下方'
+            if effective == inferred:
+                logger.info(f"自动判断为执{side_cn}（原始红帅在{where}）")
+            else:
+                logger.info(f"自动判断候选为执{side_cn}（原始红帅在{where}，"
+                            f"连续 {self._side_stabilizer.count}/"
+                            f"{self._side_stabilizer.window} 帧）")
+
+        if effective is None:
+            logger.warning("自动判断失败：无法从原图定位红帅/黑将，暂按执红处理")
+            effective = 'red'
+        elif previous is not None and effective != previous:
+            prev_cn = '红' if previous == 'red' else '黑'
+            side_cn = '红' if effective == 'red' else '黑'
+            logger.info(f"自动判断切换执子: {prev_cn} -> {side_cn}"
+                        f"（连续{self._side_stabilizer.window}帧一致）")
+
+        self._effective_side = effective
+        return effective
+
+    def _side_to_move(self) -> Optional[str]:
+        """根据实际生效的我方执子返回 FEN 中的走子方
+
+        Returns:
+            str: 'w' 表示红方走，'b' 表示黑方走；显式/auto 尚未解析时为 None
+        """
+        side = getattr(self, '_effective_side', None) or self.player_side
+        if side == 'red':
+            return 'w'
+        if side == 'black':
+            return 'b'
+        return None
+    
+    def _layout_to_board(self, layout_pgn: List[List[str]]) -> List[List[str]]:
+        """把检测器布局统一成 FEN 顺序（第0行黑方底线）
+
+        Args:
+            layout_pgn: 检测器输出的 10x9 布局
+
+        Returns:
+            List[List[str]]: FEN 顺序的棋盘（红帅在下方）
+        """
+        red_at_bottom = any('K' in row for row in layout_pgn[-2:])
+
+        if red_at_bottom:
+            return [list(row) for row in layout_pgn]
+
+        logger.info("检测到红帅在上方，按180度旋转后生成FEN")
+        return [row[::-1] for row in layout_pgn[::-1]]
+
+    def _board_to_fen(self, board: List[List[str]]) -> str:
+        """把 FEN 顺序的棋盘转换为 FEN 字符串
+
+        被遮挡的 'x' 单元格无法识别，按空位处理（引擎不接受 'x'）。
+
+        Args:
+            board: FEN 顺序的 10x9 棋盘
+
+        Returns:
+            str: FEN 字符串
+        """
+        occluded = sum(row.count('x') for row in board)
+        if occluded:
+            logger.warning(f"有{occluded}个位置被遮挡（x），FEN中按空位处理")
+
         fen_rows = []
-        for row in reversed_layout:
+        for row in board:
             empty_count = 0
             fen_row = ""
             for cell in row:
-                if cell == '.':
+                if cell in ('.', 'x'):
                     empty_count += 1
                 else:
                     if empty_count > 0:
@@ -531,8 +858,23 @@ class XiangqiAnalyzer:
             if empty_count > 0:
                 fen_row += str(empty_count)
             fen_rows.append(fen_row)
-        
+
         return "/".join(fen_rows)
+
+    def _board_layout_to_fen(self, layout_pgn: List[List[str]]) -> str:
+        """将10x9的PGN布局转换为FEN格式字符串
+
+        朝向按红帅位置自动判断：检测器输出通常红方在下方；若红帅出现在前两行，
+        说明视角相反，此时旋转180度（红黑身份不变）后生成 FEN。
+        被遮挡的 'x' 单元格无法识别，按空位处理（引擎不接受 'x'）。
+
+        Args:
+            layout_pgn: 检测器输出的布局
+
+        Returns:
+            str: FEN 字符串
+        """
+        return self._board_to_fen(self._layout_to_board(layout_pgn))
     
     def format_analysis_result(self, result: Dict) -> str:
         """格式化分析结果为可读文本"""
@@ -548,16 +890,20 @@ class XiangqiAnalyzer:
         output.append(f"📊 平均置信度: {result['confidence']:.3f}")
         output.append(f"🏁 FEN位置: {result['fen']}")
         
-        output.append("\n棋盘布局（0=黑方底线，9=红方底线）:")
+        view = result.get('view') or result['layout_2d']
+        squares = result.get('squares_view') or []
+        if result.get('orientation') == 'black_bottom':
+            output.append("\n棋盘布局（我执黑，黑方在下）:")
+        else:
+            output.append("\n棋盘布局（我执红，红方在下）:")
         output.append("-" * 40)
-        
-        display_layout = result['layout_2d'][::-1]
-        
-        for i, row in enumerate(display_layout):
-            row_str = " ".join([f"{cell:>3}" for cell in row[::-1]])
-            output.append(f"{len(display_layout) - i - 1}: {row_str}")
+
+        for i, row in enumerate(view):
+            rank = squares[i][0][1:] if squares else ''
+            row_str = " ".join([f"{cell:>3}" for cell in row])
+            output.append(f"{rank:>2}: {row_str}")
             if i == 4:
-                output.append("   " + "-" * 27)
+                output.append("    " + "-" * 27)
         
         output.append("\n" + "=" * 60)
         output.append("推荐走法")
@@ -569,6 +915,11 @@ class XiangqiAnalyzer:
             to_pos = move[2:4]
             
             output.append(f"🎯 最佳走法: {move}  ({from_pos} -> {to_pos})")
+
+            if result.get('best_move_cn'):
+                output.append(f"📖 中文记谱: {result['best_move_cn']}")
+            elif result.get('move_note') and result['move_note'].get('error'):
+                output.append(f"📖 中文记谱: 暂无法生成（{result['move_note']['error']}）")
             
             if result['score']:
                 if isinstance(result['score'], str) and result['score'].startswith('MateIn'):

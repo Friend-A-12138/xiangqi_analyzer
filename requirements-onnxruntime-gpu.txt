@@ -1,0 +1,7 @@
+# ONNX Runtime GPU build (optional, NVIDIA GPU).
+# Verified version: onnxruntime-gpu 1.32.0 (Python 3.11.9 / Windows / CUDA 13 pip runtime).
+# Notes:
+#   1. Do NOT install together with the CPU build (both share the onnxruntime package).
+#   2. CUDA runtime libraries must be installed separately; see README "GPU acceleration".
+#   3. CUDA 12: choose a matching onnxruntime-gpu version (not verified here).
+onnxruntime-gpu==1.32.0

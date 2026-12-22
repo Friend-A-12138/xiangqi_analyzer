@@ -2,6 +2,48 @@
 
 {% block title %}中国象棋AI分析器{% endblock %}
 
+{% block extra_css %}
+<style>
+    .board-wrap {
+        position: relative;
+        display: inline-block;
+        padding: 6px;
+        background: #f7e2b6;
+        border: 1px solid #d2a86a;
+        border-radius: 6px;
+    }
+    .board-grid {
+        display: grid;
+        grid-template-columns: 22px repeat(9, 42px);
+        grid-auto-rows: auto;
+        align-items: center;
+    }
+    .board-label {
+        font-size: 11px;
+        color: #8a6d3b;
+        text-align: center;
+        line-height: 40px;
+        height: 40px;
+    }
+    .board-grid .chess-cell {
+        width: 40px;
+        height: 40px;
+        line-height: 40px;
+        margin: 1px;
+        border: 1px solid #e0c9a0;
+        background: #fffaf0;
+        font-size: 15px;
+    }
+    .board-arrow-layer {
+        position: absolute;
+        left: 0;
+        top: 0;
+        pointer-events: none;
+        overflow: visible;
+    }
+</style>
+{% endblock %}
+
 {% block content %}
 <div class="row">
     <!-- 控制面板 -->
@@ -105,6 +147,27 @@
         </div>
     </div>
 </div>
+
+<!-- 棋谱批量分析 -->
+<div class="row mt-4">
+    <div class="col-12">
+        <div class="card">
+            <div class="card-header">
+                <h5><i class="bi bi-images"></i> 棋谱批量分析</h5>
+            </div>
+            <div class="card-body">
+                <div class="mb-3">
+                    <input type="file" class="form-control" id="batch-upload" accept="image/*" multiple>
+                    <div class="form-text">一次最多10张，逐张分析，单张失败不影响其他图片</div>
+                </div>
+                <button class="btn btn-primary" onclick="uploadBatch()">
+                    <i class="bi bi-search"></i> 批量分析
+                </button>
+                <div id="batch-result" class="mt-3"></div>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_js %}
@@ -130,6 +193,7 @@ document.addEventListener('DOMContentLoaded', function() {
     
     socket.on('analysis_result', function(data) {
         updateAnalysisResult(data);
+        updateRecommendation(data);
     });
 });
 
@@ -216,74 +280,141 @@ function updatePreview(imageData) {
 
 // 更新分析结果
 function updateAnalysisResult(data) {
-    // 更新棋盘布局
     const analysisDiv = document.getElementById('analysis-result');
-    let boardHtml = '<div class="mb-3">';
-    boardHtml += `<p><strong>检测时间:</strong> ${data.detect_time.toFixed(3)}s</p>`;
-    boardHtml += `<p><strong>置信度:</strong> ${data.confidence.toFixed(3)}</p>`;
-    boardHtml += '<p><strong>FEN:</strong> <code>' + data.fen + '</code></p>';
-    boardHtml += '</div>';
-    
-    // 显示棋盘
-    boardHtml += '<div class="chessboard" style="font-family: monospace;">';
-    const layout = data.layout_2d;
-    for (let i = layout.length - 1; i >= 0; i--) {
-        boardHtml += '<div>';
-        const row = layout[i];
-        for (let j = row.length - 1; j >= 0; j--) {
-            const cell = row[j];
-            let cssClass = 'chess-cell';
-            if (cell.includes('红')) {
-                cssClass += ' chess-red';
-            } else if (cell.includes('黑')) {
-                cssClass += ' chess-black';
-            } else if (cell === '.') {
-                cssClass += ' chess-empty';
-            }
-            boardHtml += `<span class="${cssClass}">${cell === '.' ? '' : cell}</span>`;
-        }
-        boardHtml += '</div>';
-    }
-    boardHtml += '</div>';
-    
-    analysisDiv.innerHTML = boardHtml;
-    
-    // 更新推荐走法
-    const recommendationDiv = document.getElementById('recommendation');
-    let recHtml = '';
-    
-    if (data.best_move) {
-        const move = data.best_move;
-        const fromPos = move.substring(0, 2);
-        const toPos = move.substring(2, 4);
-        
-        recHtml += '<div class="alert alert-success">';
-        recHtml += '<h4><i class="bi bi-award"></i> 最佳走法</h4>';
-        recHtml += '<p><strong>' + move + '</strong> (' + fromPos + ' → ' + toPos + ')</p>';
-        
-        if (data.score) {
-            if (typeof data.score === 'string' && data.score.startsWith('MateIn')) {
-                recHtml += '<p><i class="bi bi-trophy"></i> 能在 ' + data.score.substring(6) + ' 步内将死</p>';
-            } else {
-                const score = parseFloat(data.score);
-                if (score > 0) {
-                    recHtml += '<p><i class="bi bi-arrow-up"></i> 红方优势 +' + score.toFixed(2) + '</p>';
-                } else if (score < 0) {
-                    recHtml += '<p><i class="bi bi-arrow-down"></i> 黑方优势 ' + score.toFixed(2) + '</p>';
-                } else {
-                    recHtml += '<p><i class="bi bi-balance-scale"></i> 双方均势</p>';
+
+    const view = data.view || data.layout_2d || [];
+    const squares = data.squares_view || [];
+    const orientation = data.orientation;
+
+    let html = '<div class="mb-3">';
+    html += `<p><strong>检测时间:</strong> ${Number(data.detect_time || 0).toFixed(3)}s</p>`;
+    html += `<p><strong>置信度:</strong> ${Number(data.confidence || 0).toFixed(3)}</p>`;
+    html += '<p><strong>FEN:</strong> <code>' + data.fen + '</code></p>';
+    html += '<p class="mb-0"><strong>显示朝向:</strong> ';
+    html += orientation === 'black_bottom'
+        ? '<span class="badge bg-dark">黑方在下（我执黑）</span>'
+        : '<span class="badge bg-danger">红方在下（我执红）</span>';
+    html += ' <span class="text-muted small">棋盘、坐标与箭头均按此朝向显示</span></p>';
+    html += '</div>';
+
+    if (view.length > 0) {
+        html += '<div class="board-wrap" id="board-wrap">';
+        html += '<div class="board-grid" id="chessboard-grid">';
+
+        // 行坐标（rank）与棋子：顺序已由后端按显示朝向算好，这里不再翻转
+        for (let r = 0; r < view.length; r++) {
+            const rank = squares.length ? String(squares[r][0]).substring(1) : '';
+            html += `<div class="board-label">${rank}</div>`;
+
+            for (let c = 0; c < view[r].length; c++) {
+                const name = view[r][c];
+                const square = squares.length ? squares[r][c] : '';
+                let cssClass = 'chess-cell';
+
+                if (name && name.indexOf('红') === 0) {
+                    cssClass += ' chess-red';
+                } else if (name && name.indexOf('黑') === 0) {
+                    cssClass += ' chess-black';
+                } else if (name === '.') {
+                    cssClass += ' chess-empty';
                 }
+
+                const text = (name === '.' || !name) ? '' : name;
+                html += `<span class="${cssClass}" data-square="${square}" title="${square}">${text}</span>`;
             }
         }
-        
-        recHtml += '</div>';
-    } else {
-        recHtml = '<div class="alert alert-warning">';
-        recHtml += '<i class="bi bi-exclamation-triangle"></i> 无法计算推荐走法';
-        recHtml += '</div>';
+
+        // 列坐标（file）
+        html += '<div class="board-label"></div>';
+        for (let c = 0; c < 9; c++) {
+            const file = squares.length
+                ? String(squares[view.length - 1][c]).substring(0, 1)
+                : '';
+            html += `<div class="board-label">${file}</div>`;
+        }
+
+        html += '</div>';
+        html += '<svg class="board-arrow-layer" id="board-arrow-layer"></svg>';
+        html += '</div>';
     }
-    
-    recommendationDiv.innerHTML = recHtml;
+
+    analysisDiv.innerHTML = html;
+    drawBoardArrow(data.arrow);
+}
+
+// 在棋盘网格上绘制走法箭头
+// 起点/终点按 data-square 查找，坐标来自 squares_view，跟随显示朝向
+function drawBoardArrow(arrow) {
+    const layer = document.getElementById('board-arrow-layer');
+    const wrap = document.getElementById('board-wrap');
+
+    if (!layer || !wrap || !arrow || !arrow.from_square || !arrow.to_square) {
+        return;
+    }
+
+    const fromEl = wrap.querySelector('[data-square="' + arrow.from_square + '"]');
+    const toEl = wrap.querySelector('[data-square="' + arrow.to_square + '"]');
+    if (!fromEl || !toEl) {
+        return;
+    }
+
+    const wrapRect = wrap.getBoundingClientRect();
+    const fromRect = fromEl.getBoundingClientRect();
+    const toRect = toEl.getBoundingClientRect();
+
+    const x1 = fromRect.left - wrapRect.left + fromRect.width / 2;
+    const y1 = fromRect.top - wrapRect.top + fromRect.height / 2;
+    const x2 = toRect.left - wrapRect.left + toRect.width / 2;
+    const y2 = toRect.top - wrapRect.top + toRect.height / 2;
+
+    const color = arrow.side === 'black' ? '#1f4fd8' : '#d9534f';
+
+    // 与后端一致：箭头尺寸按格子比例，不随图片尺寸或走法距离变化
+    const cell = fromRect.width || 40;
+    const strokeWidth = Math.max(2, cell * 0.08);
+    const outlineWidth = strokeWidth + Math.max(1, cell * 0.04);
+    const headLength = cell * 0.5;
+    const headHalf = cell * 0.28;
+    const startRadius = Math.max(2, cell * 0.12);
+
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const distance = Math.hypot(dx, dy);
+    if (distance < 0.01) {
+        return;
+    }
+
+    const ux = dx / distance;
+    const uy = dy / distance;
+    const headBaseX = x2 - ux * Math.min(headLength, distance * 0.8);
+    const headBaseY = y2 - uy * Math.min(headLength, distance * 0.8);
+    const px = -uy;
+    const py = ux;
+
+    layer.setAttribute('width', wrapRect.width);
+    layer.setAttribute('height', wrapRect.height);
+    layer.setAttribute('viewBox', '0 0 ' + wrapRect.width + ' ' + wrapRect.height);
+
+    let svg = '';
+    // 线条：白色描边 + 彩色主线
+    svg += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + headBaseX + '" y2="' + headBaseY +
+           '" stroke="#ffffff" stroke-width="' + outlineWidth + '" stroke-linecap="round"/>';
+    svg += '<line x1="' + x1 + '" y1="' + y1 + '" x2="' + headBaseX + '" y2="' + headBaseY +
+           '" stroke="' + color + '" stroke-width="' + strokeWidth + '" stroke-linecap="round"/>';
+    // 箭头：固定长度三角，白色描边后填充
+    const headPoints = [
+        [x2, y2],
+        [headBaseX + px * headHalf, headBaseY + py * headHalf],
+        [headBaseX - px * headHalf, headBaseY - py * headHalf]
+    ].map(point => point[0] + ',' + point[1]).join(' ');
+    svg += '<polygon points="' + headPoints + '" fill="#ffffff" stroke="#ffffff" stroke-width="' +
+           outlineWidth + '" stroke-linejoin="round"/>';
+    svg += '<polygon points="' + headPoints + '" fill="' + color + '"/>';
+    // 起点圆点
+    svg += '<circle cx="' + x1 + '" cy="' + y1 + '" r="' + (startRadius + 1.5) + '" fill="#ffffff"/>';
+    svg += '<circle cx="' + x1 + '" cy="' + y1 + '" r="' + startRadius + '" fill="' + color + '"/>';
+
+    layer.innerHTML = svg;
 }
 
 // 上传图片分析
@@ -321,7 +452,127 @@ function uploadImage() {
 // 更新推荐走法显示
 function updateRecommendation(data) {
     const recommendationDiv = document.getElementById('recommendation');
-    // 已经在updateAnalysisResult中更新了
+    let recHtml = '';
+
+    if (data.best_move) {
+        const move = data.best_move;
+        const fromPos = move.substring(0, 2);
+        const toPos = move.substring(2, 4);
+
+        recHtml += '<div class="alert alert-success">';
+        recHtml += '<h4><i class="bi bi-award"></i> 最佳走法</h4>';
+
+        if (data.best_move_cn) {
+            recHtml += '<p class="fs-4 mb-1"><strong>' + data.best_move_cn + '</strong>' +
+                       ' <span class="text-muted small">(' + move + ')</span></p>';
+        } else {
+            recHtml += '<p class="fs-4 mb-1"><strong>' + move + '</strong></p>';
+            if (data.move_note && data.move_note.error) {
+                recHtml += '<p class="small text-warning mb-1">中文记谱暂不可用：' +
+                           data.move_note.error + '</p>';
+            }
+        }
+
+        recHtml += '<p class="mb-1">' + fromPos + ' → ' + toPos + '</p>';
+
+        if (data.score) {
+            if (typeof data.score === 'string' && data.score.startsWith('MateIn')) {
+                recHtml += '<p><i class="bi bi-trophy"></i> 能在 ' + data.score.substring(6) + ' 步内将死</p>';
+            } else {
+                const score = parseFloat(data.score);
+                if (score > 0) {
+                    recHtml += '<p><i class="bi bi-arrow-up"></i> 红方优势 +' + score.toFixed(2) + '</p>';
+                } else if (score < 0) {
+                    recHtml += '<p><i class="bi bi-arrow-down"></i> 黑方优势 ' + score.toFixed(2) + '</p>';
+                } else {
+                    recHtml += '<p><i class="bi bi-balance-scale"></i> 双方均势</p>';
+                }
+            }
+        }
+
+        recHtml += '</div>';
+    } else {
+        recHtml = '<div class="alert alert-warning">';
+        recHtml += '<i class="bi bi-exclamation-triangle"></i> 无法计算推荐走法';
+        recHtml += '</div>';
+    }
+
+    recommendationDiv.innerHTML = recHtml;
+}
+
+// 批量分析
+function uploadBatch() {
+    const input = document.getElementById('batch-upload');
+    
+    if (!input.files || input.files.length === 0) {
+        alert('请选择图片');
+        return;
+    }
+    
+    const formData = new FormData();
+    Array.from(input.files).forEach(function(file) {
+        formData.append('images', file);
+    });
+    
+    const container = document.getElementById('batch-result');
+    container.innerHTML = '<div class="text-muted small">正在分析，请稍候...</div>';
+    
+    fetch('/api/upload_batch', { method: 'POST', body: formData })
+        .then(response => response.json())
+        .then(data => {
+            if (data.error) {
+                container.innerHTML = '<div class="alert alert-warning">' + data.error + '</div>';
+                return;
+            }
+            renderBatchResult(data);
+        })
+        .catch(error => {
+            container.innerHTML = '<div class="alert alert-danger">批量分析失败: ' +
+                                  error.message + '</div>';
+        });
+}
+
+// 渲染批量分析结果
+function renderBatchResult(data) {
+    let html = '<p class="small">共 ' + data.total + ' 张，成功 ' + data.success +
+               ' 张，失败 ' + data.failed + ' 张</p>';
+    
+    html += '<div class="table-responsive"><table class="table table-sm align-middle">';
+    html += '<thead><tr><th>文件名</th><th>FEN</th><th>推荐走法</th><th>中文记谱</th><th>评估</th><th>耗时</th></tr></thead><tbody>';
+    
+    data.results.forEach(function(item) {
+        html += '<tr>';
+        html += '<td class="small">' + item.filename + '</td>';
+        
+        if (item.success) {
+            html += '<td><code class="small">' + item.fen + '</code></td>';
+            html += '<td>' + (item.best_move || '-') + '</td>';
+            html += '<td><strong>' + (item.best_move_cn || '-') + '</strong></td>';
+            html += '<td>' + formatScore(item.score) + '</td>';
+            html += '<td class="small">' + item.detect_time.toFixed(2) + 's</td>';
+        } else {
+            html += '<td colspan="5" class="text-danger small">' +
+                    (item.error || '分析失败') + '</td>';
+        }
+        
+        html += '</tr>';
+    });
+    
+    html += '</tbody></table></div>';
+    document.getElementById('batch-result').innerHTML = html;
+}
+
+// 格式化引擎评分
+function formatScore(score) {
+    if (score === null || score === undefined || score === '') {
+        return '-';
+    }
+    
+    if (typeof score === 'string' && score.startsWith('MateIn')) {
+        return '将死(' + score.substring(6) + '步)';
+    }
+    
+    return parseFloat(score).toFixed(2);
 }
 </script>
 {% endblock %}

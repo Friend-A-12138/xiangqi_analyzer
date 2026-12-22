@@ -1,3 +1,8 @@
+# Runtime dependencies.
+# ONNX Runtime is NOT listed here on purpose, so reinstalling never overwrites
+# an already installed GPU build. Install one of:
+#   pip install -r requirements-onnxruntime-cpu.txt
+#   pip install -r requirements-onnxruntime-gpu.txt
 opencv-python>=4.5.0
 numpy>=1.21.0
 Pillow>=8.0.0
@@ -6,10 +11,5 @@ flask-socketio>=5.0.0
 pyautogui>=0.9.50
 mss>=6.1.0
 requests>=2.25.0
-ffmpeg-python>=0.2.0
-pytest>=6.0.0
-black>=21.0.0
-flake8>=3.8.0
+# Required by Chinese_Chess_Recognition/core/chessboard_detector.py
 pandas>=2.3.3
-onnxruntime>=1.23.2
-importlib>=1.0.4
