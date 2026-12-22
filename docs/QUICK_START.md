@@ -11,7 +11,7 @@ git submodule update --init --recursive
 ```
 
 检测器代码在 `Chinese_Chess_Recognition` 子模块中，未初始化时只能使用模拟检测器。
-验证基准提交：`53201d6`。
+验证基准提交：`4bcaf91`。
 
 ## 2. 安装依赖
 

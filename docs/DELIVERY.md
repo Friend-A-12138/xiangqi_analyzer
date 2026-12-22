@@ -77,7 +77,7 @@ python main.py
 | ONNX Runtime CPU / GPU | 1.31.1 / 1.32.0 |
 | GPU / 驱动 | RTX 5060 Ti 8GB / 617.42 |
 | Pikafish | 2026-09-06 官方 release |
-| Chinese_Chess_Recognition | 53201d6 |
+| Chinese_Chess_Recognition | 4bcaf91 |
 
 ## ⚠️ 交付说明与已知问题
 

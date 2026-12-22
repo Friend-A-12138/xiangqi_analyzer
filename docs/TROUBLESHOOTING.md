@@ -78,7 +78,7 @@ info string CRITICAL ERROR: ... Reason: Unsupported position. King can be captur
 git submodule update --init --recursive
 ```
 
-验证基准提交为 `53201d6`。
+验证基准提交为 `4bcaf91`。
 
 ### 问题8: 模型加载失败
 

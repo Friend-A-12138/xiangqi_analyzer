@@ -21,7 +21,7 @@
 - **Python 3.11**：本项目在 **Python 3.11.9 / Windows** 上完成验证（其他 3.11.x 版本通常可用）
 - **Pikafish 引擎**：使用官方 release 二进制（见下文），或自行编译
 - **检测模型**：仓库已内置 `onnx/pose/4_v6-0301.onnx` 与 `onnx/layout_recognition/nano_v3-0319.onnx`
-- **检测器子模块**：`Chinese_Chess_Recognition`，验证版本为提交 `53201d6`
+- **检测器子模块**：`Chinese_Chess_Recognition`，验证版本为提交 `4bcaf91`
 - **GPU（可选）**：NVIDIA 显卡 + CUDA 运行库，见「GPU 加速（可选）」
 
 ## 🚀 快速开始
@@ -36,7 +36,7 @@ git submodule update --init --recursive
 
 检测器代码位于 `Chinese_Chess_Recognition` 子模块，必须先初始化，否则只能使用模拟检测器。
 
-> 验证基准：`Chinese_Chess_Recognition` 提交 `53201d6`。仓库中的子模块指针由维护者更新，若你拉取到别的提交，请以该版本为参照。
+> 验证基准：`Chinese_Chess_Recognition` 提交 `4bcaf91`。仓库中的子模块指针由维护者更新，若你拉取到别的提交，请以该版本为参照。
 
 ### 2. 安装 Python 依赖
 
@@ -385,7 +385,7 @@ python tests/test_debug.py --interactive
 | 显卡 / 驱动 | RTX 5060 Ti 8GB / 617.42 |
 | OpenCV / NumPy | 5.0.0 / 2.4.6（CPU 环境）；5.1.0 / 2.4.6（GPU 环境） |
 | Pikafish | 2026-09-06 官方 release（含 pikafish.nnue） |
-| Chinese_Chess_Recognition | 提交 53201d6 |
+| Chinese_Chess_Recognition | 提交 4bcaf91 |
 
 ## 🤝 贡献指南
 
