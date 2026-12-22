@@ -34,7 +34,7 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `classifier_model_path` | `onnx/layout_recognition/nano_v3-0319.onnx` | 棋子分类模型 |
 | `source_type` | `file` | `file` / `stream` / `emulator` / `screen` |
 | `source_value` | 空 | 见「输入源配置」 |
-| `player_side` | `red` | 我方执子：`red` / `black` / `auto`，同时决定棋盘显示朝向 |
+| `player_side` | `red` | 我方执子：`red` / `black` / `auto`，同时决定棋盘显示朝向。`auto` 按原图红帅/黑将上下位置推断：红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
 | `analysis_interval` | 3 | 实时分析间隔（秒） |
 | `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），低于则跳过；0 不跳过 |

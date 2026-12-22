@@ -21,6 +21,7 @@ xiangqi_analyzer/
 │   ├── board_render.py           # 箭头坐标计算与绘制（含单应性投影）
 │   ├── xiangqi_notation.py       # 中文记谱
 │   ├── frame_diff.py             # 帧差分签名与阈值判断
+│   ├── side_inference.py         # auto 执子推断（原图几何）+ 3 帧迟滞稳定器
 │   ├── onnx_runtime.py           # ONNX provider 选择、DLL 预加载、会话注入
 │   ├── stream_processor.py       # RTMP/屏幕/模拟器截图
 │   └── tunnel_service.py         # ngrok/frp 内网穿透
@@ -50,6 +51,7 @@ xiangqi_analyzer/
 | `src/board_render.py` | 棋盘行列 → 像素坐标、单应性投影回原图、按格子比例绘制箭头 |
 | `src/xiangqi_notation.py` | 坐标走法 → 中文记谱（红中/黑阿、进退平、同列多子） |
 | `src/frame_diff.py` | 160×120 灰度签名 + 均方差，判断画面是否变化 |
+| `src/side_inference.py` | auto：把红帅/黑将投影回原图比较上下位置推断用户方；连续 3 帧一致才切换 |
 | `src/onnx_runtime.py` | 选择可用 provider、`preload_dlls()`、包装 `InferenceSession` 注入 providers |
 | `web/app.py` | 路由、上传/批量、实时循环、用户管理、隧道控制、结果序列化 |
 
@@ -93,6 +95,8 @@ tests/
 ├── test_engine.py           # UCI 交互与 setoption（假进程）
 ├── test_onnx_runtime.py     # provider 选择/回退/注入/预加载
 ├── test_frame_diff.py       # 帧签名与阈值
+├── test_side_inference.py   # auto 执子几何推断与迟滞
+├── test_auto_side_e2e.py    # 上传接口端到端（旋转图 auto → 执黑）
 ├── test_web_api.py          # 登录、上传、批量、配置、用户、页面钩子
 ├── test_pikafish.py         # 脚本式引擎检查工具
 └── test_debug.py            # 脚本式调试工具

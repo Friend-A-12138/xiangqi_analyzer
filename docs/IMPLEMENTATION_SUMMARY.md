@@ -25,7 +25,7 @@
 | 功能 | 文件 | 说明 |
 |---|---|---|
 | UCI 封装 | `src/chess_analyzer.py` | 启动下发 `Threads/Hash`、崩溃自动重启 |
-| 走子方 | 配置 `player_side` | 传给引擎，不再按红帅位置猜测 |
+| 走子方 | 配置 `player_side` | 传给引擎（red→红方走子、black→黑方走子）；`auto` 按原图红帅/黑将的上下位置推断用户方，连续 3 帧一致才切换 |
 | 帧差分 | `src/frame_diff.py` | 160×120 灰度签名 + MSE 阈值，跳过无变化画面 |
 | 实时推送 | `web/app.py` | SocketIO 推送结果，预览帧服务端叠加箭头 |
 
