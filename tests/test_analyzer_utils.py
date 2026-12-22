@@ -89,3 +89,41 @@ def test_side_to_move_mapping():
     assert _bare_analyzer('red')._side_to_move() == 'w'
     assert _bare_analyzer('black')._side_to_move() == 'b'
     assert _bare_analyzer('auto')._side_to_move() is None
+
+
+SIDE_CORNERS = [[50.0, 50.0], [400.0, 50.0], [50.0, 450.0], [400.0, 450.0]]
+# 旋转 180° 原图的棋盘四角：规范棋盘左上角在原图右下角
+ROTATED_KEYPOINTS = [[400.0, 450.0], [50.0, 450.0], [400.0, 50.0], [50.0, 50.0]]
+START_LAYOUT = [
+    'rnbakabnr', '.........', '.c.....c.', 'p.p.p.p.p', '.........',
+    '.........', 'P.P.P.P.P', '.C.....C.', '.........', 'RNBAKABNR',
+]
+
+
+def test_explicit_side_ignores_geometry_inference():
+    """显式 red/black：走子方与朝向保持原样，不受原图几何影响"""
+    from src.board_view import BLACK_BOTTOM, RED_BOTTOM, build_board_view
+
+    board = [list(row) for row in START_LAYOUT]
+    cases = (('red', 'w', RED_BOTTOM), ('black', 'b', BLACK_BOTTOM))
+
+    for side, move, orientation in cases:
+        analyzer = _bare_analyzer(side)
+        analyzer._effective_side = side
+        # 即使原图是反向几何（黑在下），显式配置也不应改变
+        resolved = analyzer._resolve_player_side(
+            {'keypoints': ROTATED_KEYPOINTS, 'board_corners': SIDE_CORNERS}, board)
+        assert resolved == side
+        assert analyzer._side_to_move() == move
+        assert build_board_view(board, resolved)['orientation'] == orientation
+
+
+def test_auto_side_to_move_follows_resolved_side():
+    """auto 解析出生效执子后，走子方随之为 w/b（不再返回 None）"""
+    red = _bare_analyzer('auto')
+    red._effective_side = 'red'
+    assert red._side_to_move() == 'w'
+
+    black = _bare_analyzer('auto')
+    black._effective_side = 'black'
+    assert black._side_to_move() == 'b'
