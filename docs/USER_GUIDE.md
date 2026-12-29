@@ -37,7 +37,8 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `player_side` | `red` | 我方执子：`red` / `black` / `auto`，同时决定棋盘显示朝向。`auto` 按原图红帅/黑将上下位置推断：红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
 | `analysis_interval` | 3 | 实时分析间隔（秒） |
-| `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），低于则跳过；0 不跳过 |
+| `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），0 不跳过；场景化阈值缺失时回退 |
+| `frame_diff_thresholds` | `{"file":3.0,"emulator":3.0,"screen":8.0,"stream":12.0}` | 按输入源场景的帧差阈值：模拟器静止画面阈值低、实拍/视频流抖动阈值高。比较范围为最近检测得到的动态棋盘 ROI |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | `Threads=物理核数, Hash=512` | 引擎启动时下发；`Hash` 单位 MB |
 | `onnx_providers` | `["CUDAExecutionProvider","CPUExecutionProvider"]` | 检测模型 provider，不可用时自动回退 CPU |

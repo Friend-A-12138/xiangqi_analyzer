@@ -79,6 +79,14 @@ DEFAULT_CONFIG = {
     'think_time': 2000,
     'analysis_interval': 3,
     'frame_diff_threshold': 3.0,
+    # 按输入源场景化的帧差阈值（模拟器静止画面 vs 实拍/视频抖动画面）
+    # 键为 source_type；未配置的场景回退到上面的 frame_diff_threshold
+    'frame_diff_thresholds': {
+        'file': 3.0,
+        'emulator': 3.0,
+        'screen': 8.0,
+        'stream': 12.0,
+    },
     'onnx_providers': ['CUDAExecutionProvider', 'CPUExecutionProvider'],
     'max_users': 5,
     'uci_options': DEFAULT_UCI_OPTIONS,
@@ -240,6 +248,8 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     result['frame_diff_threshold'] = _clamp_float(
         result['frame_diff_threshold'], FRAME_DIFF_RANGE,
         DEFAULT_CONFIG['frame_diff_threshold'])
+    result['frame_diff_thresholds'] = _normalize_frame_diff_thresholds(
+        result.get('frame_diff_thresholds'))
 
     # 引擎 UCI 选项（Threads/Hash），未知选项忽略
     result['uci_options'] = _normalize_uci_options(result.get('uci_options'))
@@ -280,6 +290,54 @@ def _normalize_uci_options(value: Any) -> Dict[str, int]:
         options[key] = _clamp_int(raw, (low, high), options[key])
 
     return options
+
+
+def _normalize_frame_diff_thresholds(value: Any) -> Dict[str, float]:
+    """校验按输入源场景化的帧差阈值
+
+    Args:
+        value: 形如 {"emulator": 3.0, "stream": 12.0} 的字典
+
+    Returns:
+        Dict[str, float]: 覆盖全部 source_type 的阈值；非法输入回退默认
+    """
+    defaults = dict(DEFAULT_CONFIG['frame_diff_thresholds'])
+
+    if value is None:
+        return defaults
+
+    if not isinstance(value, dict):
+        logger.warning(f"frame_diff_thresholds 应为对象，已回退默认值: {value}")
+        return defaults
+
+    result = dict(defaults)
+    for source, raw in value.items():
+        if source not in SOURCE_TYPES:
+            logger.warning(f"忽略未知的帧差阈值场景: {source}")
+            continue
+        result[source] = _clamp_float(raw, FRAME_DIFF_RANGE, defaults.get(source, 3.0))
+
+    return result
+
+
+def frame_diff_threshold_for(config: Dict[str, Any]) -> float:
+    """返回当前输入源对应的帧差阈值（场景化）
+
+    优先取 frame_diff_thresholds[source_type]，缺失时回退到旧的
+    frame_diff_threshold，再回退到 3.0。
+    """
+    source_type = config.get('source_type', 'file')
+    thresholds = config.get('frame_diff_thresholds')
+    if isinstance(thresholds, dict) and source_type in thresholds:
+        try:
+            return float(thresholds[source_type])
+        except (TypeError, ValueError):
+            pass
+
+    try:
+        return float(config.get('frame_diff_threshold', 3.0))
+    except (TypeError, ValueError):
+        return 3.0
 
 
 def _normalize_providers(value: Any) -> List[str]:

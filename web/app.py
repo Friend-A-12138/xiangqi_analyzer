@@ -26,8 +26,10 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from src.chess_analyzer import XiangqiAnalyzer, analyze_image_file
 from src.board_render import draw_on_original
-from src.frame_diff import frame_signature, is_frame_changed
+from src.frame_diff import (frame_region_signature, frame_signature,
+                            is_frame_changed, roi_from_keypoints)
 from src.metrics import metrics
+from src.config import frame_diff_threshold_for
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
 from src.stream_processor import (RTMPStreamProcessor, EmulatorCapture,
@@ -59,8 +61,9 @@ analysis_thread = None
 running = False
 latest_result = None
 latest_arrow = None
-last_analyzed_signature = None   # 上次真正做分析的帧签名
+last_analyzed_signature = None   # 上次真正做分析的帧（ROI）签名
 last_preview_signature = None    # 上次推送预览的帧签名
+last_board_roi = None            # 最近一次检测得到的棋盘 ROI（原图坐标，动态更新）
 analysis_config = default_config()
 
 # 内网穿透管理器与实际监听端口（用于 ngrok/frp 转发）
@@ -644,7 +647,7 @@ def manage_tunnel():
 @app.route('/api/config', methods=['POST'])
 def update_config():
     """更新配置"""
-    global analyzer
+    global analyzer, last_analyzed_signature, last_board_roi
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -661,6 +664,9 @@ def update_config():
         
         # 配置变化后丢弃旧分析器，下次分析时按新配置重建
         analyzer = None
+        # 场景阈值/输入源可能已变：清空动态 ROI 与签名，下一帧重新检测生成
+        last_board_roi = None
+        last_analyzed_signature = None
         
         logger.info(f"配置已更新: {analysis_config}")
         return jsonify({'success': True, 'config': analysis_config, 'warnings': warnings})
@@ -673,7 +679,7 @@ def update_config():
 def start_analysis():
     """开始分析"""
     global running, analyzer, capture_thread, analysis_thread, latest_arrow
-    global last_analyzed_signature, last_preview_signature
+    global last_analyzed_signature, last_preview_signature, last_board_roi
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -692,6 +698,7 @@ def start_analysis():
         latest_arrow = None  # 新一轮分析前清掉旧箭头，避免叠加到新画面上
         last_analyzed_signature = None
         last_preview_signature = None
+        last_board_roi = None
         
         # 启动捕获线程
         capture_thread = threading.Thread(target=capture_loop, daemon=True)
@@ -712,7 +719,7 @@ def start_analysis():
 @app.route('/api/stop', methods=['POST'])
 def stop_analysis():
     """停止分析"""
-    global running, latest_arrow, last_analyzed_signature, last_preview_signature
+    global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_board_roi
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -722,6 +729,7 @@ def stop_analysis():
     latest_arrow = None
     last_analyzed_signature = None
     last_preview_signature = None
+    last_board_roi = None
     logger.info("分析已停止")
     return jsonify({'success': True})
 
@@ -890,6 +898,7 @@ def _record_round_timings(timings: dict) -> None:
 def capture_loop():
     """捕获循环"""
     global stream_processor, emulator_capture, screen_capture, last_preview_signature
+    global last_board_roi
     
     while running:
         try:
@@ -929,10 +938,14 @@ def capture_loop():
             if frame is not None:
                 t_preview_render = time.perf_counter()
                 # 帧差分：画面和上一帧几乎一样时不重复编码、推送
-                signature = frame_signature(frame)
+                # 已有动态棋盘 ROI 时只比较 ROI 区域（全屏比较时棋盘区域太小的变化会被稀释）
+                if last_board_roi is not None:
+                    signature = frame_region_signature(frame, last_board_roi)
+                else:
+                    signature = frame_signature(frame)
                 changed, score = is_frame_changed(
                     signature, last_preview_signature,
-                    analysis_config.get('frame_diff_threshold', 3.0))
+                    frame_diff_threshold_for(analysis_config))
 
                 if changed:
                     last_preview_signature = signature
@@ -966,7 +979,7 @@ def capture_loop():
 
 def analysis_loop():
     """分析循环"""
-    global latest_result, latest_arrow, last_analyzed_signature
+    global latest_result, latest_arrow, last_analyzed_signature, last_board_roi
     
     while running:
         try:
@@ -990,15 +1003,23 @@ def analysis_loop():
             # 分析帧
             if frame is not None and analyzer:
                 t_diff = time.perf_counter()
-                threshold = analysis_config.get('frame_diff_threshold', 3.0)
-                signature = frame_signature(frame)
-                changed, score = is_frame_changed(
-                    signature, last_analyzed_signature, threshold)
+                threshold = frame_diff_threshold_for(analysis_config)
+                if last_board_roi is not None:
+                    signature = frame_region_signature(frame, last_board_roi)
+                    changed, score = is_frame_changed(
+                        signature, last_analyzed_signature, threshold)
+                else:
+                    # 还没有由检测结果生成的动态 ROI：先检测一次拿到棋盘位置
+                    signature = None
+                    changed, score = True, 0.0
                 timings['diff'] = time.perf_counter() - t_diff
 
+                metrics.count('frame_diff_checked')
                 if not changed:
-                    logger.info(f"画面无变化，跳过（差异 {score:.2f} < 阈值 {threshold:g}）")
+                    metrics.count('frame_diff_skipped')
+                    logger.info(f"画面无变化，跳过（ROI 差异 {score:.2f} < 阈值 {threshold:g}）")
                 else:
+                    metrics.count('frame_diff_changed')
                     result = analyzer.analyze_image(frame, analysis_config['think_time'])
 
                     if result:
@@ -1009,7 +1030,12 @@ def analysis_loop():
                         timings['engine'] = float(inner.get('engine', 0.0))
 
                         t_render = time.perf_counter()
-                        last_analyzed_signature = signature
+                        # 每次检测成功后，都用该帧检测到的棋盘四角重新生成 ROI
+                        new_roi = roi_from_keypoints(
+                            result.get('keypoints'), frame.shape[1], frame.shape[0])
+                        last_board_roi = new_roi
+                        last_analyzed_signature = (
+                            frame_region_signature(frame, new_roi) if new_roi else None)
                         latest_result = result
                         latest_arrow = result.get('arrow')
 

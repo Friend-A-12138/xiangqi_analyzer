@@ -209,6 +209,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "think_time": 2000,
   "analysis_interval": 3,
   "frame_diff_threshold": 3.0,
+  "frame_diff_thresholds": {"file": 3.0, "emulator": 3.0, "screen": 8.0, "stream": 12.0},
   "max_users": 5,
   "uci_options": {
     "Threads": 14,
@@ -231,13 +232,19 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `player_side` | `red` | 我方执子：`red` 红方走子 / `black` 黑方走子 / `auto` 按原图红帅与黑将的上下位置推断用户方（红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换）；棋盘朝向随其变化 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
 | `analysis_interval` | 3 | 实时分析间隔（秒） |
-| `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差）；低于该值跳过检测与引擎；`0` 表示不跳过 |
+| `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），`0` 表示不跳过；`frame_diff_thresholds` 缺失该场景时作为回退 |
+| `frame_diff_thresholds` | 见下 | 按输入源场景化的帧差阈值：`{"file": 3.0, "emulator": 3.0, "screen": 8.0, "stream": 12.0}`（模拟器静止画面阈值低，实拍抖动/视频流阈值高） |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | 物理核数 / 512 | 引擎启动时下发：`Threads` 默认取 CPU 物理核数，`Hash` 单位 MB |
 | `onnx_providers` | CUDA→CPU | ONNX Runtime provider，不可用时自动回退 CPU |
 | `enable_tunnel` / `tunnel_type` / `tunnel_config` | 关闭 / ngrok | 内网穿透配置 |
 
 完整示例见 [config/config.example.json](config/config.example.json)。配置文件由 Web 设置页读写，修改后重启或保存设置即生效。
+
+> 帧差分比较的是**当前检测到的棋盘区域（动态 ROI）**：每次检测成功后用该帧检测到的棋盘四角
+> （keypoints，原图坐标）外接矩形重新生成 ROI，棋盘在画面中移动时 ROI 随之更新，不使用固定/硬编码区域。
+> 还没有 ROI 时先执行一次检测。ROI 外部的计时器、动画等变化不再触发分析。
+> 实拍抖动画面请使用 `stream` 场景（默认阈值 12.0）或自行调整 `frame_diff_thresholds`；`frame_diff_threshold` 为旧配置兼容项。
 
 ### 命令行参数
 

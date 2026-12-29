@@ -8,6 +8,12 @@
   "think_time": 2000,
   "analysis_interval": 3,
   "frame_diff_threshold": 3.0,
+  "frame_diff_thresholds": {
+    "file": 3.0,
+    "emulator": 3.0,
+    "screen": 8.0,
+    "stream": 12.0
+  },
   "max_users": 5,
   "uci_options": {
     "Threads": 14,
