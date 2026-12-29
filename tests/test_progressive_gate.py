@@ -221,11 +221,13 @@ class _GateAnalyzer:
 def test_analysis_loop_stable_gate_and_progress(tmp_path, monkeypatch, caplog):
     caplog.set_level(logging.INFO)
     frames = [np.full((32, 32, 3), i, dtype=np.uint8) for i in range(10)]
+    FEN_A = '4k4/9/9/9/9/9/9/9/9/3K5'
+    FEN_B = '3k5/9/9/9/9/9/9/9/9/4K4'
     specs = [
-        {'fen': 'A'}, {'fen': 'A'}, {'fen': 'A'},
-        {'fen': 'A', 'occluded': 2},           # 遮挡拒识并重置
-        {'fen': 'A'}, {'fen': 'A'}, {'fen': 'A'},  # 重新累计 3 帧 → 放行
-        {'fen': 'B'}, {'fen': 'B'}, {'fen': 'B'},  # 新 FEN 需 3 帧
+        {'fen': FEN_A}, {'fen': FEN_A}, {'fen': FEN_A},
+        {'fen': FEN_A, 'occluded': 2},           # 遮挡拒识并重置
+        {'fen': FEN_A}, {'fen': FEN_A}, {'fen': FEN_A},  # 重新累计 3 帧 → 放行（去重跳过）
+        {'fen': FEN_B}, {'fen': FEN_B}, {'fen': FEN_B},  # 新 FEN 需 3 帧 → 提交引擎
     ]
 
     webapp.user_manager.users.clear()
@@ -246,6 +248,7 @@ def test_analysis_loop_stable_gate_and_progress(tmp_path, monkeypatch, caplog):
     webapp.analyzer = analyzer
     webapp.last_board_roi = None
     webapp.last_analyzed_signature = None
+    webapp.last_analyzed_fen = None
     webapp.running = True
     webapp.metrics.reset()
 
@@ -269,7 +272,7 @@ def test_analysis_loop_stable_gate_and_progress(tmp_path, monkeypatch, caplog):
     assert analyzer.index == 10
     # 第一次 A 放行并分析；遮挡后重新累计的 A 属于同一 FEN → 去重跳过，不重复提交引擎
     assert len(analyzer.finished) == 2
-    assert analyzer.finished == ['A', 'B']
+    assert analyzer.finished == [FEN_A, FEN_B]
 
     counters = webapp.metrics.snapshot()['counters']
     assert counters['gate_checked'] == 10

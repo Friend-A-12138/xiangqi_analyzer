@@ -119,6 +119,7 @@ def test_analysis_loop_logs_stage_timings(tmp_path, monkeypatch, caplog):
     analyzer = _TimedAnalyzer()
     webapp.analyzer = analyzer
     webapp.last_analyzed_signature = None
+    webapp.last_analyzed_fen = None
     webapp.running = True
 
     events = []

@@ -31,6 +31,7 @@ from src.frame_diff import (frame_region_signature, frame_signature,
 from src.metrics import metrics
 from src.config import frame_diff_threshold_for
 from src.image_io import ImageDecodeError, decode_image_bytes
+from src.chess_validator import validate_fen
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.stable_gate import StableFrameGate, evaluate_frame_quality
 from src.config import (check_config, default_config, load_config,
@@ -606,6 +607,7 @@ def _diagnostics_snapshot() -> dict:
         'waiting': counters.get('gate_waiting', 0),
         'rejected_occluded': counters.get('gate_rejected_occluded', 0),
         'rejected_confidence': counters.get('gate_rejected_confidence', 0),
+        'rejected_invalid': counters.get('gate_rejected_invalid', 0),
         'fen_dedup_skipped': counters.get('fen_dedup_skipped', 0),
         'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
         'stable_frame_count': analysis_config.get('stable_frame_count', 3),
@@ -1260,19 +1262,26 @@ def analysis_loop():
                                 metrics.count('gate_rejected_confidence')
                             logger.info(f"稳定帧闸门: 拒识（{reason}）")
                         else:
-                            passed, streak = frame_gate.update(prepared.get('fen'))
-                            if not passed:
-                                metrics.count('gate_waiting')
-                                logger.info("稳定帧闸门: 等待 FEN 连续一致 "
-                                            f"({streak}/{frame_gate.stable_frames})")
+                            # FEN 合法性校验：双将俱全、将帅不照面、兵卒/士象位置等
+                            fen = prepared.get('fen')
+                            fen_ok, fen_reason = validate_fen(fen)
+                            if not fen_ok:
+                                frame_gate.reset()
+                                metrics.count('gate_rejected_invalid')
+                                logger.info(f"稳定帧闸门: 拒识（FEN 非法: {fen_reason}）")
                             else:
-                                metrics.count('gate_passed')
-                                fen = prepared.get('fen')
-                                if fen == last_analyzed_fen:
+                                passed, streak = frame_gate.update(fen)
+                                if not passed:
+                                    metrics.count('gate_waiting')
+                                    logger.info("稳定帧闸门: 等待 FEN 连续一致 "
+                                                f"({streak}/{frame_gate.stable_frames})")
+                                elif fen == last_analyzed_fen:
                                     # 同一 FEN 已成功分析过：不再满时重复提交引擎，也不重复推送
+                                    metrics.count('gate_passed')
                                     metrics.count('fen_dedup_skipped')
                                     logger.info(f"FEN 未变化，跳过重复引擎提交（{fen}）")
                                 else:
+                                    metrics.count('gate_passed')
                                     result = analyzer.finish_analysis(
                                         prepared, analysis_config['think_time'],
                                         progress_callback=_emit_engine_progress)

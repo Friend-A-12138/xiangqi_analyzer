@@ -1,6 +1,7 @@
 import cv2
 import numpy as np
 import logging
+from typing import Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -11,6 +12,113 @@ CATEGORY_MAP = {
     '黑将': 'k', '黑仕': 'a', '黑象': 'b', '黑傌': 'n', '黑車': 'r', '黑砲': 'c', '黑卒': 'p',
 }
 CATEGORY_MAP_REVERSE = {v: k for k, v in CATEGORY_MAP.items()}
+
+# FEN 中允许出现的棋子字符
+_FEN_PIECE_CHARS = {v for v in CATEGORY_MAP.values() if v not in ('.', 'x')}
+
+# 九宫列
+_PALACE_COLS = (3, 4, 5)
+
+# 每个兵种每方的数量上限
+_PIECE_LIMITS = {'A': 2, 'B': 2, 'N': 2, 'R': 2, 'C': 2, 'P': 5}
+
+
+def _parse_fen_rows(fen: str):
+    """把 FEN 棋盘部分解析为 10×9 字符矩阵；格式非法时抛 ValueError"""
+    if not isinstance(fen, str) or not fen.strip():
+        raise ValueError('FEN 为空')
+
+    board_part = fen.strip().split(' ')[0]
+    rows = board_part.split('/')
+    if len(rows) != 10:
+        raise ValueError(f'FEN 行数应为 10，实际 {len(rows)}')
+
+    board = []
+    for index, row in enumerate(rows):
+        cells = []
+        for ch in row:
+            if ch.isdigit():
+                count = int(ch)
+                if count <= 0:
+                    raise ValueError(f'FEN 第 {index} 行含非法数字')
+                cells.extend(['.'] * count)
+            elif ch in _FEN_PIECE_CHARS:
+                cells.append(ch)
+            else:
+                raise ValueError(f'FEN 第 {index} 行含未知字符: {ch!r}')
+        if len(cells) != 9:
+            raise ValueError(f'FEN 第 {index} 行应为 9 列，实际 {len(cells)}')
+        board.append(cells)
+    return board
+
+
+def validate_fen(fen: str) -> Tuple[bool, Optional[str]]:
+    """校验检测得到的棋盘 FEN 是否基本合法（可提交引擎）
+
+    检查项（不改变 FEN，只做判断）：
+    - 10 行 × 9 列，仅含合法棋子字符与数字
+    - 双将俱全且各只有一枚
+    - 将帅不照面（同列且中间无棋子）
+    - 帅/将与士/仕限制在九宫内；相/象不能过河
+    - 兵/卒不能出现在己方底线/后方（红兵 0-6 行，黑卒 3-9 行）
+    - 每个兵种数量不超过上限
+
+    Args:
+        fen: 棋盘 FEN（可带空格后的走子方等字段）
+
+    Returns:
+        tuple: (是否合法, 原因或 None)
+    """
+    try:
+        board = _parse_fen_rows(fen)
+    except ValueError as e:
+        return False, str(e)
+
+    for row_index, row in enumerate(board):
+        for col, cell in enumerate(row):
+            if cell == 'K':
+                if not (7 <= row_index <= 9 and col in _PALACE_COLS):
+                    return False, '红帅不在九宫内'
+            elif cell == 'k':
+                if not (0 <= row_index <= 2 and col in _PALACE_COLS):
+                    return False, '黑将不在九宫内'
+            elif cell in 'Aa':
+                is_red = cell.isupper()
+                rows_ok = (7 <= row_index <= 9) if is_red else (0 <= row_index <= 2)
+                if not (rows_ok and col in _PALACE_COLS):
+                    return False, '士/仕不在九宫内'
+            elif cell in 'Bb':
+                is_red = cell.isupper()
+                if (is_red and row_index < 5) or ((not is_red) and row_index > 4):
+                    return False, '相/象不能过河'
+            elif cell == 'P':
+                if row_index > 6:
+                    return False, f'红兵出现在非法行: 第 {row_index} 行'
+            elif cell == 'p':
+                if row_index < 3:
+                    return False, f'黑卒出现在非法行: 第 {row_index} 行'
+
+    flat = [c for row in board for c in row]
+    red_kings = flat.count('K')
+    black_kings = flat.count('k')
+    if red_kings != 1 or black_kings != 1:
+        return False, f'双将不俱全（红帅 {red_kings}，黑将 {black_kings}）'
+
+    red_pos = [(r, c) for r, row in enumerate(board) for c, ch in enumerate(row) if ch == 'K'][0]
+    black_pos = [(r, c) for r, row in enumerate(board) for c, ch in enumerate(row) if ch == 'k'][0]
+    if red_pos[1] == black_pos[1]:
+        col = red_pos[1]
+        low, high = sorted((red_pos[0], black_pos[0]))
+        if all(board[r][col] == '.' for r in range(low + 1, high)):
+            return False, '将帅照面'
+
+    for piece, limit in _PIECE_LIMITS.items():
+        for char in (piece, piece.lower()):
+            count = flat.count(char)
+            if count > limit:
+                return False, f'棋子数量超限: {char} × {count}'
+
+    return True, None
 
 class ChessboardValidator:
     """棋盘校验器：只检测，不修改"""

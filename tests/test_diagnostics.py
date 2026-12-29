@@ -35,6 +35,7 @@ def _seed_metrics():
     metrics.count('gate_passed', 2)
     metrics.count('gate_waiting', 2)
     metrics.count('gate_rejected_occluded', 1)
+    metrics.count('gate_rejected_invalid', 2)
     metrics.count('fen_dedup_skipped', 4)
 
 
@@ -70,6 +71,7 @@ def test_diagnostics_page_shows_metrics(logged_in_client, monkeypatch):
     assert '40.0%' in html                        # 闸门放行率 2/5
     assert '帧差分' in html and '稳定帧闸门' in html
     assert '去重跳过' in html and '4 次' in html
+    assert '非法 FEN 拒识' in html and '2 次' in html
 
 
 def test_diagnostics_api_returns_rates_and_provider(logged_in_client, monkeypatch):
@@ -88,6 +90,7 @@ def test_diagnostics_api_returns_rates_and_provider(logged_in_client, monkeypatc
     assert data['gate']['pass_rate'] == pytest.approx(0.4)
     assert data['gate']['passed'] == 2
     assert data['gate']['rejected_occluded'] == 1
+    assert data['gate']['rejected_invalid'] == 2
     assert data['gate']['fen_dedup_skipped'] == 4
     assert data['provider']['effective'] == ['CUDAExecutionProvider', 'CPUExecutionProvider']
     assert data['provider']['configured'] == ['CUDAExecutionProvider', 'CPUExecutionProvider']
