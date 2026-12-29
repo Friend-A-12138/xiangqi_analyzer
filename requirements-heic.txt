@@ -1,0 +1,5 @@
+# Optional HEIC/HEIF support for uploaded photos.
+# Install only if you need .heic uploads:
+#   pip install -r requirements-heic.txt
+# Verified version: pillow-heif 1.9.0 (Python 3.11.9 / Windows, Pillow 13.0.0).
+pillow-heif==1.9.0

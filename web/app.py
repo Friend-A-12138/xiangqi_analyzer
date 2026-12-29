@@ -30,6 +30,7 @@ from src.frame_diff import (frame_region_signature, frame_signature,
                             is_frame_changed, roi_from_keypoints)
 from src.metrics import metrics
 from src.config import frame_diff_threshold_for
+from src.image_io import ImageDecodeError, decode_image_bytes
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.stable_gate import StableFrameGate, evaluate_frame_quality
 from src.config import (check_config, default_config, load_config,
@@ -956,11 +957,11 @@ def upload_image():
         if not image_data:
             return jsonify({'error': '图片内容为空'}), 400
         
-        nparr = np.frombuffer(image_data, np.uint8)
-        image = cv2.imdecode(nparr, cv2.IMREAD_COLOR)
-        
-        if image is None:
-            return jsonify({'error': '无法读取图片'}), 400
+        # 读取图片：PIL 解码（EXIF 方向校正 + 可选 HEIC）
+        try:
+            image = decode_image_bytes(image_data)
+        except ImageDecodeError as e:
+            return jsonify({'error': str(e)}), 400
         
         # 按需创建分析器，无需先点击"开始分析"
         current_analyzer, error = get_analyzer()
@@ -1011,11 +1012,15 @@ def upload_images_batch():
             
             try:
                 image_data = file.read()
-                nparr = np.frombuffer(image_data, np.uint8)
-                image = cv2.imdecode(nparr, cv2.IMREAD_COLOR) if image_data else None
+                try:
+                    image = decode_image_bytes(image_data)
+                except ImageDecodeError as e:
+                    item['error'] = str(e)
+                    image = None
                 
                 if image is None:
-                    item['error'] = '无法读取图片'
+                    if 'error' not in item:
+                        item['error'] = '无法读取图片'
                 else:
                     result = current_analyzer.analyze_image(
                         image, analysis_config['think_time'])

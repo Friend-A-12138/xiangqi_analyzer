@@ -67,6 +67,9 @@ python main.py --engine-path Pikafish/src/pikafish.exe \
 | 模拟器 `emulator` | `MuMu` 或完整窗口标题 | 设置页可点「刷新窗口」选择 |
 | 屏幕 `screen` | `100,100,800,600` | `x,y,width,height`，留空为全屏；支持中文逗号 |
 
+图片上传会按 EXIF Orientation 自动校正方向；HEIC（iPhone 照片）需安装可选依赖
+`pip install -r requirements-heic.txt`（pillow-heif），未安装时会提示转为 JPEG。
+
 ## 🌐 Web 界面使用
 
 - **首页**：开始/停止分析、实时预览、棋盘分析、推荐走法、单图上传、批量分析

@@ -57,6 +57,15 @@ pip install -r requirements-onnxruntime-cpu.txt   # 默认：CPU 推理
 pip install -r requirements-dev.txt   # 包含运行时依赖 + pytest/black/flake8
 ```
 
+**可选：HEIC 图片支持**（iPhone 照片）：
+
+```bash
+pip install -r requirements-heic.txt   # pillow-heif==1.9.0；不装不影响 JPEG/PNG
+```
+
+未安装 pillow-heif 时上传 HEIC 会返回明确提示（请转 JPEG 或安装依赖），不会导致服务异常。
+所有上传图片会按 EXIF Orientation 自动校正方向（`cv2` 不处理 EXIF，竖拍照片此前会旋转 90°）。
+
 ### 3. 准备 Pikafish 引擎
 
 从 [Pikafish 官方 Releases](https://github.com/official-pikafish/Pikafish/releases) 下载最新发布包。本项目验证的是 **Pikafish 2026-09-06**，包内包含：
@@ -325,6 +334,7 @@ xiangqi_analyzer/
 ├── main.py                     # 主程序入口（CLI + Web 启动）
 ├── requirements.txt            # 运行时依赖（不含 ONNX Runtime）
 ├── requirements-dev.txt        # 开发依赖
+├── requirements-heic.txt       # 可选：HEIC 支持（pillow-heif）
 ├── requirements-onnxruntime-cpu.txt / -gpu.txt
 ├── pytest.ini
 ├── test_system.py              # 系统完整性测试

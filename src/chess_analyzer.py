@@ -1168,10 +1168,13 @@ def create_analyzer(engine_path: str, pose_model_path: str, classifier_model_pat
 
 
 def analyze_image_file(image_path: str, analyzer: XiangqiAnalyzer, think_time: int = 2000) -> Optional[Dict]:
-    """分析图片文件的便捷函数"""
-    image = cv2.imread(image_path)
-    if image is None:
-        logger.error(f"无法读取图片: {image_path}")
+    """分析图片文件的便捷函数（EXIF 方向校正 + HEIC 兼容）"""
+    from .image_io import ImageDecodeError, decode_image_file
+
+    try:
+        image = decode_image_file(image_path)
+    except ImageDecodeError as e:
+        logger.error(f"无法读取图片: {image_path}: {e}")
         return None
     
     return analyzer.analyze_image(image, think_time)
