@@ -94,7 +94,7 @@ def test_scene_thresholds_defaults():
     """默认：模拟器静止画面阈值低，实拍视频流阈值高"""
     config = default_config()
     thresholds = config['frame_diff_thresholds']
-    assert thresholds['emulator'] == 3.0
+    assert thresholds['emulator'] == 5.0
     assert thresholds['stream'] == 12.0
     assert thresholds['stream'] > thresholds['emulator']
 
@@ -116,13 +116,25 @@ def test_scene_thresholds_bad_shape_falls_back():
     assert result['frame_diff_thresholds'] == default_config()['frame_diff_thresholds']
 
 
+def test_config_example_thresholds_match_defaults():
+    """config.example.json 的场景阈值与默认配置保持一致"""
+    import json
+    from pathlib import Path
+
+    example = json.loads(
+        (Path(__file__).resolve().parent.parent / 'config' / 'config.example.json')
+        .read_text(encoding='utf-8'))
+    assert example['frame_diff_thresholds'] == default_config()['frame_diff_thresholds']
+    assert example['frame_diff_thresholds']['emulator'] == 5.0
+
+
 def test_threshold_for_source():
     """frame_diff_threshold_for 按当前 source_type 取阈值"""
     config = default_config()
     config['source_type'] = 'stream'
     assert frame_diff_threshold_for(config) == 12.0
     config['source_type'] = 'emulator'
-    assert frame_diff_threshold_for(config) == 3.0
+    assert frame_diff_threshold_for(config) == 5.0
 
     legacy = default_config()
     legacy.pop('frame_diff_thresholds')

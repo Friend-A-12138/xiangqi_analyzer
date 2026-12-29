@@ -222,7 +222,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "think_time": 2000,
   "analysis_interval": 3,
   "frame_diff_threshold": 3.0,
-  "frame_diff_thresholds": {"file": 3.0, "emulator": 3.0, "screen": 8.0, "stream": 12.0},
+  "frame_diff_thresholds": {"file": 3.0, "emulator": 5.0, "screen": 8.0, "stream": 12.0},
   "max_users": 5,
   "uci_options": {
     "Threads": 14,
@@ -248,7 +248,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
 | `analysis_interval` | 3 | 实时分析间隔（秒） |
 | `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），`0` 表示不跳过；`frame_diff_thresholds` 缺失该场景时作为回退 |
-| `frame_diff_thresholds` | 见下 | 按输入源场景化的帧差阈值：`{"file": 3.0, "emulator": 3.0, "screen": 8.0, "stream": 12.0}`（模拟器静止画面阈值低，实拍抖动/视频流阈值高） |
+| `frame_diff_thresholds` | 见下 | 按输入源场景化的帧差阈值：`{"file": 3.0, "emulator": 5.0, "screen": 8.0, "stream": 12.0}`（模拟器静止画面阈值较低、实拍抖动/视频流阈值高；模拟器默认 5.0 来自实测渲染噪声上限 2.72） |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | 物理核数 / 512 | 引擎启动时下发：`Threads` 默认取 CPU 物理核数，`Hash` 单位 MB |
 | `onnx_providers` | CUDA→CPU | ONNX Runtime provider，不可用时自动回退 CPU |

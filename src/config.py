@@ -83,7 +83,7 @@ DEFAULT_CONFIG = {
     # 键为 source_type；未配置的场景回退到上面的 frame_diff_threshold
     'frame_diff_thresholds': {
         'file': 3.0,
-        'emulator': 3.0,
+        'emulator': 5.0,
         'screen': 8.0,
         'stream': 12.0,
     },
@@ -311,7 +311,7 @@ def _normalize_frame_diff_thresholds(value: Any) -> Dict[str, float]:
     """校验按输入源场景化的帧差阈值
 
     Args:
-        value: 形如 {"emulator": 3.0, "stream": 12.0} 的字典
+        value: 形如 {"emulator": 5.0, "stream": 12.0} 的字典
 
     Returns:
         Dict[str, float]: 覆盖全部 source_type 的阈值；非法输入回退默认
