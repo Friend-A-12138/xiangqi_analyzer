@@ -165,11 +165,16 @@ def test_analysis_loop_dynamic_roi_follows_detection(tmp_path, monkeypatch, capl
         def __init__(self):
             self.calls = []
             self.keypoints_seq = [keypoints_a, keypoints_b, keypoints_b]
+            self.fen_seq = [
+                '4k4/9/9/9/9/9/9/9/9/3K5',
+                '3k5/9/9/9/9/9/9/9/9/4K4',
+                '4k4/9/9/9/9/9/9/9/9/5K3',
+            ]
 
         def prepare_analysis(self, image):
             index = min(len(self.calls), len(self.keypoints_seq) - 1)
             return {
-                'fen': '4k4/9/9/9/9/9/9/9/9/4K4',
+                'fen': self.fen_seq[index],
                 'detect_time': 0.01,
                 'confidence': 0.9,
                 'occluded_count': 0,

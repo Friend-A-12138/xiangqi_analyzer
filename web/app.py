@@ -69,6 +69,7 @@ latest_arrow = None
 last_analyzed_signature = None   # 上次真正做分析的帧（ROI）签名
 last_preview_signature = None    # 上次推送预览的帧签名
 last_board_roi = None            # 最近一次检测得到的棋盘 ROI（原图坐标，动态更新）
+last_analyzed_fen = None         # 最近一次成功 finish_analysis 的 FEN（相同 FEN 去重）
 frame_gate = StableFrameGate(3)  # 稳定帧闸门：FEN 连续 N 帧一致才提交引擎
 analysis_config = default_config()
 
@@ -605,6 +606,7 @@ def _diagnostics_snapshot() -> dict:
         'waiting': counters.get('gate_waiting', 0),
         'rejected_occluded': counters.get('gate_rejected_occluded', 0),
         'rejected_confidence': counters.get('gate_rejected_confidence', 0),
+        'fen_dedup_skipped': counters.get('fen_dedup_skipped', 0),
         'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
         'stable_frame_count': analysis_config.get('stable_frame_count', 3),
         'min_confidence': analysis_config.get('min_confidence', 0.5),
@@ -836,7 +838,7 @@ def manage_tunnel():
 @app.route('/api/config', methods=['POST'])
 def update_config():
     """更新配置"""
-    global analyzer, last_analyzed_signature, last_board_roi, frame_gate
+    global analyzer, last_analyzed_signature, last_board_roi, frame_gate, last_analyzed_fen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -856,6 +858,7 @@ def update_config():
         # 场景阈值/输入源可能已变：清空动态 ROI 与签名，下一帧重新检测生成
         last_board_roi = None
         last_analyzed_signature = None
+        last_analyzed_fen = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         
         logger.info(f"配置已更新: {mask_sensitive(analysis_config)}")
@@ -869,7 +872,7 @@ def update_config():
 def start_analysis():
     """开始分析"""
     global running, analyzer, capture_thread, analysis_thread, latest_arrow
-    global last_analyzed_signature, last_preview_signature, last_board_roi
+    global last_analyzed_signature, last_preview_signature, last_board_roi, last_analyzed_fen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -889,6 +892,7 @@ def start_analysis():
         last_analyzed_signature = None
         last_preview_signature = None
         last_board_roi = None
+        last_analyzed_fen = None
         frame_gate.reset()
         
         # 启动捕获线程
@@ -910,7 +914,7 @@ def start_analysis():
 @app.route('/api/stop', methods=['POST'])
 def stop_analysis():
     """停止分析"""
-    global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_board_roi
+    global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_board_roi, last_analyzed_fen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -921,6 +925,7 @@ def stop_analysis():
     last_analyzed_signature = None
     last_preview_signature = None
     last_board_roi = None
+    last_analyzed_fen = None
     frame_gate.reset()
     logger.info("分析已停止")
     return jsonify({'success': True})
@@ -1193,6 +1198,7 @@ def capture_loop():
 def analysis_loop():
     """分析循环"""
     global latest_result, latest_arrow, last_analyzed_signature, last_board_roi
+    global last_analyzed_fen
     
     while running:
         try:
@@ -1261,27 +1267,34 @@ def analysis_loop():
                                             f"({streak}/{frame_gate.stable_frames})")
                             else:
                                 metrics.count('gate_passed')
-                                result = analyzer.finish_analysis(
-                                    prepared, analysis_config['think_time'],
-                                    progress_callback=_emit_engine_progress)
+                                fen = prepared.get('fen')
+                                if fen == last_analyzed_fen:
+                                    # 同一 FEN 已成功分析过：不再满时重复提交引擎，也不重复推送
+                                    metrics.count('fen_dedup_skipped')
+                                    logger.info(f"FEN 未变化，跳过重复引擎提交（{fen}）")
+                                else:
+                                    result = analyzer.finish_analysis(
+                                        prepared, analysis_config['think_time'],
+                                        progress_callback=_emit_engine_progress)
 
-                                if result:
-                                    inner = result.get('timings') or {}
-                                    timings['engine'] = float(inner.get('engine', 0.0))
+                                    if result:
+                                        inner = result.get('timings') or {}
+                                        timings['engine'] = float(inner.get('engine', 0.0))
 
-                                    t_render = time.perf_counter()
-                                    # 每次检测成功后，都用该帧检测到的棋盘四角重新生成 ROI
-                                    new_roi = roi_from_keypoints(
-                                        result.get('keypoints'), frame.shape[1], frame.shape[0])
-                                    last_board_roi = new_roi
-                                    last_analyzed_signature = (
-                                        frame_region_signature(frame, new_roi) if new_roi else None)
-                                    latest_result = result
-                                    latest_arrow = result.get('arrow')
+                                        t_render = time.perf_counter()
+                                        # 每次检测成功后，都用该帧检测到的棋盘四角重新生成 ROI
+                                        new_roi = roi_from_keypoints(
+                                            result.get('keypoints'), frame.shape[1], frame.shape[0])
+                                        last_board_roi = new_roi
+                                        last_analyzed_signature = (
+                                            frame_region_signature(frame, new_roi) if new_roi else None)
+                                        last_analyzed_fen = result.get('fen', fen)
+                                        latest_result = result
+                                        latest_arrow = result.get('arrow')
 
-                                    # 只推送文本信息，图像单独走 /api/result
-                                    socketio.emit('analysis_result', serialize_result(result))
-                                    timings['render'] = time.perf_counter() - t_render
+                                        # 只推送文本信息，图像单独走 /api/result
+                                        socketio.emit('analysis_result', serialize_result(result))
+                                        timings['render'] = time.perf_counter() - t_render
 
             timings['total'] = time.perf_counter() - round_start
             _record_round_timings(timings)

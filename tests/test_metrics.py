@@ -83,7 +83,7 @@ class _TimedAnalyzer:
     def prepare_analysis(self, image):
         self.calls += 1
         return {
-            'fen': '4k4/9/9/9/9/9/9/9/9/4K4',
+            'fen': '4k4/9/9/9/9/9/9/9/9/3K5',
             'detect_time': 0.01,
             'confidence': 0.9,
             'occluded_count': 0,

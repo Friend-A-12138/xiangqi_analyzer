@@ -267,21 +267,23 @@ def test_analysis_loop_stable_gate_and_progress(tmp_path, monkeypatch, caplog):
         webapp.analyzer = None
 
     assert analyzer.index == 10
-    assert len(analyzer.finished) == 3   # A 放行一次 + 重新累计后放行 + B 放行
-    assert analyzer.finished == ['A', 'A', 'B']
+    # 第一次 A 放行并分析；遮挡后重新累计的 A 属于同一 FEN → 去重跳过，不重复提交引擎
+    assert len(analyzer.finished) == 2
+    assert analyzer.finished == ['A', 'B']
 
     counters = webapp.metrics.snapshot()['counters']
     assert counters['gate_checked'] == 10
     assert counters['gate_passed'] == 3
+    assert counters['fen_dedup_skipped'] == 1
     assert counters['gate_rejected_occluded'] == 1
     assert counters['gate_waiting'] == 6
 
     progress_events = [payload for name, payload in events if name == 'engine_progress']
-    assert len(progress_events) == 3
+    assert len(progress_events) == 2
     assert progress_events[0]['depth'] == 5
     assert progress_events[0]['score'] == 0.3
     assert progress_events[0]['move'] == 'h2e2'
-    assert len([name for name, _ in events if name == 'analysis_result']) == 3
+    assert len([name for name, _ in events if name == 'analysis_result']) == 2
     assert '稳定帧闸门' in caplog.text
 
 
