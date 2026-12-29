@@ -206,6 +206,100 @@ def get_analyzer():
         logger.error(f"初始化分析器失败: {e}")
         return None, f'初始化分析器失败: {e}'
 
+
+# ---------------------------------------------------------------------------
+# 启动预热（GPU 初始化）：后台执行一次 dummy 推理；失败只告警，不阻断启动
+# ---------------------------------------------------------------------------
+_warmup_lock = threading.Lock()
+_warmup_thread = None
+_warmup_state = {
+    'running': False,
+    'done': False,
+    'ok': None,
+    'message': '',
+    'started_at': None,
+    'finished_at': None,
+    'seconds': None,
+}
+
+
+def get_warmup_state() -> dict:
+    """返回预热状态快照（诊断页/测试使用）"""
+    with _warmup_lock:
+        return dict(_warmup_state)
+
+
+def reset_warmup_state() -> None:
+    """重置预热状态（测试使用）"""
+    with _warmup_lock:
+        _warmup_state.update(running=False, done=False, ok=None, message='',
+                             started_at=None, finished_at=None, seconds=None)
+
+
+def _warmup_worker():
+    """后台线程：按需创建分析器并执行一次 dummy 推理"""
+    started = time.time()
+    with _warmup_lock:
+        _warmup_state.update(running=True, done=False, ok=None, message='',
+                             started_at=started, finished_at=None, seconds=None)
+
+    ok = False
+    message = ''
+    seconds = None
+    try:
+        analyzer_instance, error = get_analyzer()
+        if error or analyzer_instance is None:
+            message = f'跳过预热: {error}'
+            logger.info(f"模型预热跳过: {error}")
+        elif not hasattr(analyzer_instance, 'warmup'):
+            message = '分析器不支持 warmup'
+            logger.info("模型预热跳过: 分析器不支持 warmup")
+        else:
+            info = analyzer_instance.warmup()
+            if isinstance(info, dict):
+                ok = bool(info.get('ok'))
+                seconds = info.get('seconds')
+                if info.get('failed'):
+                    message = f"失败模型: {info['failed']}"
+            else:
+                ok = bool(info)
+            if ok:
+                logger.info(f"模型预热成功（dummy 推理 {seconds if seconds is not None else 0} 秒）")
+            else:
+                logger.warning(f"模型预热未完全成功，不影响正常运行 {message}".strip())
+    except Exception as e:
+        ok = False
+        message = str(e)
+        logger.warning(f"模型预热失败（不影响正常运行）: {e}")
+    finally:
+        with _warmup_lock:
+            _warmup_state.update(running=False, done=True, ok=ok, message=message,
+                                 seconds=seconds, finished_at=time.time())
+
+
+def start_warmup_in_background() -> bool:
+    """服务启动时调用：后台执行一次 dummy 推理完成 CUDA 初始化
+
+    预热失败不会阻断服务启动（异常只记录 WARNING 日志）。
+    返回是否启动了预热线程。
+    """
+    global _warmup_thread
+
+    with _warmup_lock:
+        if _warmup_state['running'] or _warmup_state['done']:
+            return False
+
+    try:
+        thread = threading.Thread(target=_warmup_worker, daemon=True,
+                                  name='model-warmup')
+        _warmup_thread = thread
+        thread.start()
+        logger.info("已启动模型预热（后台 dummy 推理）")
+        return True
+    except Exception as e:
+        logger.warning(f"启动模型预热失败（不影响正常运行）: {e}")
+        return False
+
 # 用户管理
 class UserManager:
     """用户管理器
@@ -1127,6 +1221,7 @@ def init_app(config=None, config_file_path=None, port: int = 5000, tunnel=None):
 # 启动应用
 if __name__ == '__main__':
     init_app()
+    start_warmup_in_background()
     
     # 启动Web服务器
     socketio.run(app, host='0.0.0.0', port=5000, debug=True)

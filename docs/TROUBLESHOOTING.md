@@ -126,7 +126,8 @@ python -c "import onnxruntime as ort; ort.preload_dlls(); s=ort.InferenceSession
 ### 问题13: GPU 第一次分析特别慢
 
 首次推理需要编译 CUDA kernel、分配显存，本机实测约 **11.9 秒**，之后约 0.03 秒。
-启动后先分析一张图预热即可。
+服务启动时会自动在后台做一次 dummy 推理预热（失败只告警，不阻断启动）；
+预热尚未完成时也可以先分析一张图预热。预热状态见 `/diagnostics` 页面。
 
 ## 🌐 Web 问题
 

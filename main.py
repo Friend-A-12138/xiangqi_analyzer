@@ -22,7 +22,7 @@ Path('logs').mkdir(exist_ok=True)
 from src.config import (check_config, create_default_config_file, default_config,
                         load_config, merge_cli_args, save_config)
 from src.tunnel_service import create_ngrok_tunnel, create_frp_tunnel
-from web.app import app, socketio, init_app
+from web.app import app, socketio, init_app, start_warmup_in_background
 
 # 配置日志
 logging.basicConfig(
@@ -252,6 +252,9 @@ def main():
     # 初始化应用，并把配置交给 Web 层统一管理
     service.config = init_app(service.config, config_file_path=args.config,
                               port=args.port, tunnel=service.tunnel_manager)
+
+    # 模型预热：后台执行一次 dummy 推理完成 CUDA 初始化；失败只告警、不阻断启动
+    start_warmup_in_background()
     
     # 启动Web服务器
     logger.info(f"启动Web服务器: http://{args.host}:{args.port}")

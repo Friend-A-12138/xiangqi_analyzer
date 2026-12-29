@@ -399,6 +399,49 @@ class ChessboardDetector:
         if sessions and self.provider_info is not None:
             self.provider_info['sessions'] = sessions
 
+    def warmup(self) -> Dict:
+        """用零输入对检测模型做一次 dummy 推理，提前完成 CUDA 初始化
+
+        首次 CUDA 推理需要编译 kernel / 分配显存（实测约 12s），之后约 30ms。
+        这里吞掉所有异常，只返回状态：预热失败不能影响正常运行路径。
+
+        Returns:
+            dict: {'ok': bool, 'failed': [...], 'seconds': float}
+        """
+        started = time.perf_counter()
+        info = {'ok': False, 'failed': [], 'seconds': 0.0}
+
+        if self.detector is None:
+            info['skipped'] = True
+            return info
+
+        for name, attr in (('pose', 'pose'), ('classifier', 'full_classifier')):
+            module = getattr(self.detector, attr, None)
+            session = getattr(module, 'session', None)
+            if session is None:
+                info['failed'].append(name)
+                continue
+
+            try:
+                input_size = getattr(module, 'input_size', None) or (256, 256)
+                width, height = int(input_size[0]), int(input_size[1])
+                dummy = np.zeros((1, 3, height, width), dtype=np.float32)
+                input_name = getattr(module, 'input_name', None) or session.get_inputs()[0].name
+                session.run(None, {input_name: dummy})
+                logger.info(f"预热完成: {name} 模型 dummy 推理 ({width}x{height})")
+            except Exception as e:
+                info['failed'].append(name)
+                logger.warning(f"预热失败: {name} 模型 dummy 推理失败（不影响正常运行）: {e}")
+
+        info['ok'] = not info['failed']
+        info['seconds'] = time.perf_counter() - started
+        metrics.record('warmup', info['seconds'])
+
+        providers = (self.provider_info or {}).get('effective') or []
+        logger.info(f"模型预热{'完成' if info['ok'] else '部分失败'}: "
+                    f"{info['seconds']:.2f}s, providers={providers}")
+        return info
+
     def detect(self, image: np.ndarray) -> Optional[Dict]:
         """
         检测棋盘
@@ -604,6 +647,14 @@ class XiangqiAnalyzer:
         """确保引擎已启动"""
         if self.engine is None:
             self.engine = PikafishEngine(self.engine_path, uci_options=self.uci_options)
+
+    def warmup(self) -> Dict:
+        """启动预热：对检测模型做一次 dummy 推理（失败只记录日志，不抛出）"""
+        try:
+            return self.detector.warmup()
+        except Exception as e:
+            logger.warning(f"模型预热失败（不影响正常运行）: {e}")
+            return {'ok': False, 'error': str(e)}
     
     def analyze_image(self, image: np.ndarray, think_time: int = 2000) -> Optional[Dict]:
         """
