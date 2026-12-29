@@ -30,6 +30,7 @@ from src.frame_diff import (frame_region_signature, frame_signature,
                             is_frame_changed, roi_from_keypoints)
 from src.metrics import metrics
 from src.config import frame_diff_threshold_for
+from src.log_redaction import install_log_redaction, mask_sensitive
 from src.stable_gate import StableFrameGate, evaluate_frame_quality
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
@@ -40,6 +41,8 @@ from src.tunnel_service import create_frp_tunnel, create_ngrok_tunnel
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
+# 给日志 handler 安装脱敏过滤器：auth_token/secret/password 等值一律打码
+install_log_redaction()
 
 # 创建Flask应用
 app = Flask(__name__)
@@ -854,7 +857,7 @@ def update_config():
         last_analyzed_signature = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         
-        logger.info(f"配置已更新: {analysis_config}")
+        logger.info(f"配置已更新: {mask_sensitive(analysis_config)}")
         return jsonify({'success': True, 'config': analysis_config, 'warnings': warnings})
         
     except Exception as e:

@@ -21,6 +21,7 @@ Path('logs').mkdir(exist_ok=True)
 
 from src.config import (check_config, create_default_config_file, default_config,
                         load_config, merge_cli_args, save_config)
+from src.log_redaction import install_log_redaction
 from src.tunnel_service import create_ngrok_tunnel, create_frp_tunnel
 from web.app import app, socketio, init_app, start_warmup_in_background
 
@@ -34,6 +35,9 @@ logging.basicConfig(
     ]
 )
 logger = logging.getLogger(__name__)
+
+# 日志脱敏（root handlers 已由 basicConfig 创建；再装一次保证覆盖文件/控制台 handler）
+install_log_redaction()
 
 # 全局变量
 service = None

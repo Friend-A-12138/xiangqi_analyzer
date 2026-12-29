@@ -395,6 +395,10 @@ python tests/test_debug.py --interactive
 
 - 棋盘检测 >95%、棋子识别 >98%、走法推荐专业级：**历史宣称，未在本环境复测**。
 
+> 日志脱敏：写入日志（控制台/文件）前会对 `auth_token`、`authtoken`、`token`、`secret`、`password`、
+> `api_key` 等敏感键的值打码（如 `ab****89`），配置更新日志里的 `tunnel_config.auth_token` 同样不会以明文出现。
+> 过滤器安装在日志 handler 上（`src/log_redaction.py`），子 logger 的日志同样生效。
+
 ## 🩺 服务诊断
 
 登录后访问 `/diagnostics`（导航栏「诊断」）查看进程内指标：
