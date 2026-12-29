@@ -1,0 +1,150 @@
+{% extends "base.html" %}
+
+{% block title %}服务诊断 - 中国象棋AI分析器{% endblock %}
+
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h3><i class="bi bi-activity"></i> 服务诊断</h3>
+    <div class="text-muted small">
+        运行时长 {{ diag.metrics.uptime_sec }} 秒 · 本页每 5 秒自动刷新
+        <a class="ms-2" href="{{ url_for('diagnostics') }}">立即刷新</a>
+    </div>
+</div>
+
+<div class="row mb-4">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header"><h5 class="mb-0"><i class="bi bi-cpu"></i> ONNX Runtime Provider</h5></div>
+            <div class="card-body">
+                <p class="mb-1"><strong>当前生效：</strong>
+                    {% if diag.provider.effective %}
+                        <span class="badge bg-success">{{ diag.provider.effective | join(', ') }}</span>
+                    {% elif diag.provider.configured %}
+                        <span class="badge bg-secondary">尚未初始化（配置：{{ diag.provider.configured | join(', ') }}）</span>
+                    {% else %}
+                        <span class="badge bg-secondary">未知</span>
+                    {% endif %}
+                </p>
+                <p class="mb-1 small">onnxruntime 版本：{{ diag.provider.version or '未知' }}
+                    {% if diag.provider.error %}<span class="text-danger">{{ diag.provider.error }}</span>{% endif %}</p>
+                <p class="mb-1 small">可用 provider：{{ diag.provider.available | join(', ') if diag.provider.available else '未知' }}</p>
+                <p class="mb-1 small">配置的 onnx_providers：{{ diag.provider.configured | join(', ') if diag.provider.configured else '-' }}</p>
+                {% if diag.provider.sessions %}
+                <p class="mb-0 small">模型会话：{{ diag.provider.sessions }}</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header"><h5 class="mb-0"><i class="bi bi-lightning-charge"></i> 启动预热 / 当前配置</h5></div>
+            <div class="card-body">
+                {% set warm = diag.warmup %}
+                <p class="mb-1"><strong>预热状态：</strong>
+                    {% if warm.running %}<span class="badge bg-info">进行中</span>
+                    {% elif warm.done and warm.ok %}<span class="badge bg-success">成功</span>
+                    {% elif warm.done %}<span class="badge bg-warning text-dark">未成功（不影响运行）</span>
+                    {% else %}<span class="badge bg-secondary">未启动</span>{% endif %}
+                    {% if warm.seconds is not none %}<span class="small text-muted">{{ '%.2f'|format(warm.seconds) }} s</span>{% endif %}
+                </p>
+                {% if warm.message %}<p class="mb-1 small text-warning">{{ warm.message }}</p>{% endif %}
+                <p class="mb-1 small">我方执子模式：{{ diag.player_side }}</p>
+                <p class="mb-1 small">输入源：{{ diag.frame_diff.source_type }}，场景帧差阈值：{{ diag.frame_diff.threshold }}</p>
+                <p class="mb-0 small">稳定帧闸门：连续 {{ diag.gate.stable_frame_count }} 帧一致才提交引擎，最低置信度 {{ diag.gate.min_confidence }}</p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="row mb-4">
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header"><h5 class="mb-0"><i class="bi bi-images"></i> 帧差分</h5></div>
+            <div class="card-body">
+                <p class="mb-1"><strong>变化命中率：</strong>
+                    <span class="fs-4">{{ '%.1f'|format(diag.frame_diff.hit_rate * 100) }}%</span>
+                    <span class="small text-muted">（{{ diag.frame_diff.changed }} / {{ diag.frame_diff.checked }} 帧触发分析）</span>
+                </p>
+                <p class="mb-1 small">跳过率：{{ '%.1f'|format(diag.frame_diff.skip_rate * 100) }}%（{{ diag.frame_diff.skipped }} 帧判定为无变化）</p>
+                <p class="mb-0 small text-muted">比较范围为最近一次检测得到的动态棋盘 ROI（不再比较全屏）。</p>
+            </div>
+        </div>
+    </div>
+    <div class="col-lg-6">
+        <div class="card h-100">
+            <div class="card-header"><h5 class="mb-0"><i class="bi bi-shield-check"></i> 稳定帧闸门</h5></div>
+            <div class="card-body">
+                <p class="mb-1"><strong>放行率：</strong>
+                    <span class="fs-4">{{ '%.1f'|format(diag.gate.pass_rate * 100) }}%</span>
+                    <span class="small text-muted">（{{ diag.gate.passed }} / {{ diag.gate.checked }} 次进入闸门的帧提交引擎）</span>
+                </p>
+                <p class="mb-0 small">
+                    等待稳定：{{ diag.gate.waiting }} 次 ·
+                    遮挡拒识：{{ diag.gate.rejected_occluded }} 次 ·
+                    低置信度拒识：{{ diag.gate.rejected_confidence }} 次
+                </p>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card mb-4">
+    <div class="card-header"><h5 class="mb-0"><i class="bi bi-stopwatch"></i> 分段计时均值（毫秒）</h5></div>
+    <div class="card-body">
+        {% if diag.metrics.stages %}
+        <div class="table-responsive">
+            <table class="table table-sm table-striped mb-0">
+                <thead>
+                    <tr><th>阶段</th><th>次数</th><th>均值</th><th>P95</th><th>最小</th><th>最大</th><th>最近</th></tr>
+                </thead>
+                <tbody>
+                {% for name, stage in diag.metrics.stages.items() %}
+                    <tr>
+                        <td><code>{{ name }}</code></td>
+                        <td>{{ stage.count }}</td>
+                        <td><strong>{{ '%.2f'|format(stage.mean_ms) }}</strong></td>
+                        <td>{{ '%.2f'|format(stage.p95_ms) }}</td>
+                        <td>{{ '%.2f'|format(stage.min_ms) }}</td>
+                        <td>{{ '%.2f'|format(stage.max_ms) }}</td>
+                        <td>{{ '%.2f'|format(stage.last_ms) }}</td>
+                    </tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="small text-muted mt-2 mb-0">
+            capture/diff/detect/recognize/engine/render/total 为实时分析循环的分段耗时；
+            preview_capture/preview_render 为预览循环；warmup 为启动预热。
+        </p>
+        {% else %}
+        <p class="text-muted mb-0">暂无数据：启动实时分析后这里会出现分段耗时统计。</p>
+        {% endif %}
+    </div>
+</div>
+
+<div class="card">
+    <div class="card-header"><h5 class="mb-0"><i class="bi bi-bar-chart"></i> 计数器</h5></div>
+    <div class="card-body">
+        {% if diag.metrics.counters %}
+        <div class="table-responsive">
+            <table class="table table-sm mb-0">
+                <thead><tr><th>名称</th><th>值</th></tr></thead>
+                <tbody>
+                {% for name, value in diag.metrics.counters.items() %}
+                    <tr><td><code>{{ name }}</code></td><td>{{ value }}</td></tr>
+                {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="text-muted mb-0">暂无计数器数据。</p>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+setTimeout(function() { window.location.reload(); }, 5000);
+</script>
+{% endblock %}

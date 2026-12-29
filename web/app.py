@@ -575,6 +575,95 @@ def logout():
     session.clear()
     return redirect(url_for('login'))
 
+def _diagnostics_snapshot() -> dict:
+    """汇总诊断数据（/diagnostics 页面与 /api/diagnostics 共用）"""
+    snapshot = metrics.snapshot()
+    counters = snapshot.get('counters', {})
+
+    diff_checked = counters.get('frame_diff_checked', 0)
+    diff_changed = counters.get('frame_diff_changed', 0)
+    diff_skipped = counters.get('frame_diff_skipped', 0)
+    gate_checked = counters.get('gate_checked', 0)
+    gate_passed = counters.get('gate_passed', 0)
+
+    frame_diff = {
+        'checked': diff_checked,
+        'changed': diff_changed,
+        'skipped': diff_skipped,
+        'hit_rate': (diff_changed / diff_checked) if diff_checked else 0.0,
+        'skip_rate': (diff_skipped / diff_checked) if diff_checked else 0.0,
+        'threshold': frame_diff_threshold_for(analysis_config),
+        'source_type': analysis_config.get('source_type'),
+    }
+    gate = {
+        'checked': gate_checked,
+        'passed': gate_passed,
+        'waiting': counters.get('gate_waiting', 0),
+        'rejected_occluded': counters.get('gate_rejected_occluded', 0),
+        'rejected_confidence': counters.get('gate_rejected_confidence', 0),
+        'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
+        'stable_frame_count': analysis_config.get('stable_frame_count', 3),
+        'min_confidence': analysis_config.get('min_confidence', 0.5),
+    }
+
+    provider = {
+        'configured': list(analysis_config.get('onnx_providers') or []),
+        'effective': None,
+        'available': [],
+        'sessions': None,
+        'version': None,
+    }
+    try:
+        import onnxruntime as ort
+        provider['version'] = ort.__version__
+        provider['available'] = list(ort.get_available_providers())
+    except Exception as e:  # onnxruntime 未安装等
+        provider['error'] = str(e)
+
+    try:
+        from src import onnx_runtime
+        provider['effective'] = onnx_runtime.current_providers()
+    except Exception:
+        pass
+
+    analyzer_instance = globals().get('analyzer')
+    if analyzer_instance is not None:
+        detector = getattr(analyzer_instance, 'detector', None)
+        pinfo = getattr(detector, 'provider_info', None) if detector is not None else None
+        if isinstance(pinfo, dict):
+            provider['effective'] = pinfo.get('effective') or provider['effective']
+            provider['sessions'] = pinfo.get('sessions')
+
+    return {
+        'metrics': snapshot,
+        'frame_diff': frame_diff,
+        'gate': gate,
+        'provider': provider,
+        'warmup': get_warmup_state(),
+        'player_side': analysis_config.get('player_side', 'red'),
+    }
+
+
+@app.route('/diagnostics')
+def diagnostics():
+    """服务诊断页：分段计时、ONNX provider、帧差分命中率、闸门放行率"""
+    session_id = session.get('session_id')
+    if not session_id or not user_manager.is_logged_in(session_id):
+        return redirect(url_for('login'))
+
+    return render_template('diagnostics.html', diag=_diagnostics_snapshot())
+
+
+@app.route('/api/diagnostics')
+def api_diagnostics():
+    """诊断数据 JSON（需登录）"""
+    session_id = session.get('session_id')
+    if not session_id or not user_manager.is_logged_in(session_id):
+        return jsonify({'error': '未登录'}), 401
+
+    return jsonify(make_json_serializable(_diagnostics_snapshot()))
+
+
 @app.route('/settings')
 def settings():
     """设置页面"""

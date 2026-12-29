@@ -395,6 +395,18 @@ python tests/test_debug.py --interactive
 
 - 棋盘检测 >95%、棋子识别 >98%、走法推荐专业级：**历史宣称，未在本环境复测**。
 
+## 🩺 服务诊断
+
+登录后访问 `/diagnostics`（导航栏「诊断」）查看进程内指标：
+
+- **分段计时均值**：capture / diff / detect / recognize / engine / render / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；
+- **当前 ONNX provider**：实际生效的 provider、配置值、可用列表与 onnxruntime 版本、两个模型会话的 provider；
+- **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
+- **稳定帧闸门放行率**：`gate_passed / gate_checked`，以及等待稳定、遮挡拒识、低置信度拒识次数；
+- 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。
+
+数据保存在进程内存，重启清零；页面每 5 秒自动刷新。`/api/diagnostics` 返回同样的 JSON（需登录）。
+
 ## ✅ 已验证环境
 
 | 项目 | 版本/说明 |
