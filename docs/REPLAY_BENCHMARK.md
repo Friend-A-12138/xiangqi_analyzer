@@ -1,0 +1,84 @@
+# 回放集与离线基准（P0-1）
+
+用于"先量化再优化"的固定输入集。**回放数据体积大，不入 git**；仓库只保存生成脚本与说明。
+所有命令在仓库根目录执行。
+
+## 两套回放集
+
+| 类型 | 生成方式 | 建议规模 | 用途 |
+|---|---|---|---|
+| 模拟器抓帧序列 | `capture_emulator_frames.py` 从模拟器窗口抓帧 | 30–60 帧，间隔 1s | 静止画面场景（模拟器）基准 |
+| 手机实拍视频抽帧 | `extract_video_frames.py` 从手机录像抽帧 | 60–120 帧，间隔 0.5s | 抖动/透视/移动棋盘场景基准 |
+
+输出目录（默认 `replay_sets/<name>/`，已加入 `.gitignore`）：
+
+```text
+replay_sets/<name>/
+├── frame_0000.png / frame_0000.jpg
+├── ...
+└── meta.json        # 类型、窗口/视频来源、时间戳、每帧形状
+```
+
+### 1) 模拟器抓帧序列
+
+```bash
+python scripts/replay/capture_emulator_frames.py \
+    --name emulator_20261229 --window MuMu --count 30 --interval 1.0
+```
+
+要求：模拟器窗口已打开并处于对局过程中；依赖 pyautogui/mss（安装见 `requirements.txt`）。
+
+### 2) 手机实拍视频抽帧
+
+```bash
+python scripts/replay/extract_video_frames.py \
+    --video D:/clips/phone_game.mp4 --name phone_20261229 --every 0.5 --max-frames 60
+```
+
+视频由手机拍摄，包含棋盘移动、手持抖动、光照变化；脚本按 fps 换算间隔抽帧，保存为 JPEG。
+
+## 运行离线基准
+
+```bash
+# 只测检测（不启动引擎，最快）
+python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect-only
+
+# 完整分析：检测 + 引擎；think-time 可调
+python scripts/replay/run_replay.py --set replay_sets/phone_20261229 --think-time 500 --json out/phone.json
+
+# 只跑前 10 帧
+python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect-only --limit 10
+```
+
+- 使用 `config/config.json` 中的模型/引擎/provider 路径（`--config` 可换）。
+- 输出：逐帧 `wall_ms`、`detect_ms`、`recognize_ms`、`engine_ms`，以及 `summary`（阶段均值、墙钟 mean/median/min/max）。
+- 建议先跑一遍让 GPU 预热，再记录结果；GPU 首次推理会慢（见 README「GPU 加速」）。
+- `metrics.reset()` 在每个回放集开始时执行，因此同一进程多次运行互不影响。
+
+## 分段计时（分析循环内）
+
+实时分析循环每轮输出一行 INFO 日志：
+
+```text
+⏱ 分段耗时: capture=12.3ms diff=0.5ms detect=38.0ms recognize=20.1ms engine=2004.0ms render=4.2ms total=2080.5ms
+```
+
+| 阶段 | 来源 |
+|---|---|
+| `capture` | 分析循环取帧耗时 |
+| `diff` | 帧差分计算耗时 |
+| `detect` | `ChessboardDetector.detect()` 整体耗时（含关键点 + 分类） |
+| `recognize` | 透视变换 + 棋子分类耗时（`stage_times.classify`） |
+| `engine` | `PikafishEngine.get_best_move()` 墙钟耗时（含思考时间） |
+| `render` | 结果序列化 + WebSocket 推送耗时 |
+| `total` | 本轮循环总耗时 |
+
+预览采集循环另有 `preview_capture` / `preview_render` 两项指标（不打印 INFO 日志，诊断页可见）。
+所有指标由 `src/metrics.py` 的进程内 `metrics` 收集，诊断页 `/diagnostics` 展示均值、P95 与命中率。
+
+## 建议的验证流程
+
+1. 生成两套回放集（模拟器、手机实拍各一套），保存到 `replay_sets/`；
+2. 先跑基线 JSON（如 `out/baseline_emulator.json`、`out/baseline_phone.json`）；
+3. 之后每项优化（局部 ROI 差分、稳定帧闸门等）完成后用**同一组**命令重跑并对比 `summary`；
+4. 对比时同时关注 `detect_ms` 是否上升（识别负担）与 `wall_ms` 是否下降（跳过浪费的检测/引擎）。

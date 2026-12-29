@@ -19,6 +19,7 @@ from .board_view import build_board_view
 from .board_render import (board_cell_size, board_point, original_cell_size,
                            to_original)
 from .onnx_runtime import CPU_PROVIDER, configure_onnx_runtime
+from .metrics import metrics
 from .side_inference import (AUTO_WINDOW, SideStabilizer,
                              infer_user_side_from_geometry)
 from .xiangqi_notation import move_to_chinese, square_to_rowcol
@@ -419,15 +420,22 @@ class ChessboardDetector:
 
             keypoints = None
             board_corners = None
+            keypoint_time = 0.0
+            classify_time = 0.0
 
             try:
                 # 拆开调用以便保留棋盘四角，箭头才能映射回原图
+                t_keypoint = time.perf_counter()
                 keypoints, keypoint_scores = self.detector.pred_keypoints(
                     cv2.cvtColor(image_rgb, cv2.COLOR_RGB2BGR))
                 original_rgb = self.detector.pose.draw_pred(
                     img=image_rgb.copy(), keypoints=keypoints, scores=keypoint_scores)
+                keypoint_time = time.perf_counter() - t_keypoint
+
+                t_classify = time.perf_counter()
                 transformed_board, cell_labels_str, scores, board_corners = \
                     self._warp_and_classify(image_rgb, keypoints)
+                classify_time = time.perf_counter() - t_classify
                 time_info = f"推理用时: {time.time() - start_time:.2f}s"
 
             except Exception as exc:
@@ -486,7 +494,11 @@ class ChessboardDetector:
                 'occluded_count': cell_labels_str.count('x'),
                 'validation_report': validation_report if self.validator else None,
                 'keypoints': None if keypoints is None else np.asarray(keypoints, dtype=float).tolist(),
-                'board_corners': None if board_corners is None else np.asarray(board_corners, dtype=float).tolist()
+                'board_corners': None if board_corners is None else np.asarray(board_corners, dtype=float).tolist(),
+                'stage_times': {
+                    'keypoint': keypoint_time,
+                    'classify': classify_time,
+                }
             }
             
         except Exception as e:
@@ -544,7 +556,8 @@ class ChessboardDetector:
             'occluded_count': 0,
             'validation_report': None,
             'keypoints': None,
-            'board_corners': None
+            'board_corners': None,
+            'stage_times': {'keypoint': 0.0, 'classify': 0.0}
         }
 
 
@@ -606,11 +619,19 @@ class XiangqiAnalyzer:
         try:
             # 检测棋盘
             logger.info("🔍 正在检测棋盘...")
+            t_detect = time.perf_counter()
             detect_result = self.detector.detect(image)
-            
+            detect_elapsed = time.perf_counter() - t_detect
+
             if detect_result is None:
                 logger.error("棋盘检测失败")
                 return None
+
+            metrics.record('detect', detect_elapsed)
+            stage_times = detect_result.get('stage_times') or {}
+            classify_elapsed = float(stage_times.get('classify') or 0.0)
+            if classify_elapsed:
+                metrics.record('recognize', classify_elapsed)
 
             # 解析布局
             pgn_rows = detect_result['cell_labels_str'].strip().split('\n')
@@ -627,9 +648,12 @@ class XiangqiAnalyzer:
             # 启动引擎并分析
             self._ensure_engine_started()
             logger.info(f"🤖 引擎分析中（{think_time}ms）...")
-            
+
+            t_engine = time.perf_counter()
             analysis = self.engine.get_best_move(
                 fen, think_time=think_time, side_to_move=self._side_to_move())
+            engine_elapsed = time.perf_counter() - t_engine
+            metrics.record('engine', engine_elapsed)
             
             if analysis.get("error"):
                 logger.error(f"引擎分析失败: {analysis['error']}")
@@ -676,7 +700,12 @@ class XiangqiAnalyzer:
                 'score': analysis['score'],
                 'original_with_keypoints': detect_result['original_with_keypoints'],
                 'transformed_board': detect_result['transformed_board'],
-                'confidence': np.mean(detect_result['scores'])
+                'confidence': np.mean(detect_result['scores']),
+                'timings': {
+                    'detect': detect_elapsed,
+                    'recognize': classify_elapsed,
+                    'engine': engine_elapsed,
+                }
             }
             
             logger.info(f"✅ 分析完成 - 最佳走法: {final_result['best_move']}")

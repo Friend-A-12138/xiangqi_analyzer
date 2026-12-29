@@ -22,3 +22,7 @@ config/users.json
 *.swp
 Thumbs.db
 .DS_Store
+
+# 回放集数据（体积大，本地产出，不入库）与基准输出
+replay_sets/
+bench_out/

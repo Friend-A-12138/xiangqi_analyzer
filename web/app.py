@@ -27,6 +27,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from src.chess_analyzer import XiangqiAnalyzer, analyze_image_file
 from src.board_render import draw_on_original
 from src.frame_diff import frame_signature, is_frame_changed
+from src.metrics import metrics
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
 from src.stream_processor import (RTMPStreamProcessor, EmulatorCapture,
@@ -871,6 +872,21 @@ def handle_disconnect():
     logger.info(f"客户端已断开: {request.sid}")
 
 # 后台线程
+# 分析循环里由 Web 层计时的阶段；detect/recognize/engine 由分析器内部计时并写入 metrics
+_WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'total')
+
+
+def _record_round_timings(timings: dict) -> None:
+    """记录本轮阶段耗时（Web 层负责的部分）并输出一行分段日志"""
+    for stage in _WEB_TIMING_STAGES:
+        if stage in timings:
+            metrics.record(stage, timings[stage])
+
+    parts = ' '.join(f"{name}={value * 1000:.1f}ms" for name, value in timings.items())
+    if parts:
+        logger.info(f"⏱ 分段耗时: {parts}")
+
+
 def capture_loop():
     """捕获循环"""
     global stream_processor, emulator_capture, screen_capture, last_preview_signature
@@ -878,6 +894,7 @@ def capture_loop():
     while running:
         try:
             frame = None
+            t_capture = time.perf_counter()
             
             if analysis_config['source_type'] == 'stream':
                 if not stream_processor or not stream_processor.is_running():
@@ -906,8 +923,11 @@ def capture_loop():
                 
                 frame = screen_capture.capture_window(region=region)
             
+            metrics.record('preview_capture', time.perf_counter() - t_capture)
+
             # 如果有新帧，可以通过socket发送给前端预览
             if frame is not None:
+                t_preview_render = time.perf_counter()
                 # 帧差分：画面和上一帧几乎一样时不重复编码、推送
                 signature = frame_signature(frame)
                 changed, score = is_frame_changed(
@@ -936,6 +956,7 @@ def capture_loop():
                     })
                 else:
                     logger.debug(f"预览画面无变化，跳过推送（差异 {score:.2f}）")
+                metrics.record('preview_render', time.perf_counter() - t_preview_render)
             
             time.sleep(0.5)  # 控制捕获频率
             
@@ -949,8 +970,12 @@ def analysis_loop():
     
     while running:
         try:
+            round_start = time.perf_counter()
+            timings = {}
+
             # 获取最新帧
             frame = None
+            t_capture = time.perf_counter()
             
             if analysis_config['source_type'] == 'stream' and stream_processor:
                 frame = stream_processor.get_latest_frame()
@@ -960,13 +985,16 @@ def analysis_loop():
                 # 区域格式非法时返回 None，按全屏截图
                 frame = screen_capture.capture_window(
                     region=parse_region(analysis_config['source_value']))
+            timings['capture'] = time.perf_counter() - t_capture
             
             # 分析帧
             if frame is not None and analyzer:
+                t_diff = time.perf_counter()
                 threshold = analysis_config.get('frame_diff_threshold', 3.0)
                 signature = frame_signature(frame)
                 changed, score = is_frame_changed(
                     signature, last_analyzed_signature, threshold)
+                timings['diff'] = time.perf_counter() - t_diff
 
                 if not changed:
                     logger.info(f"画面无变化，跳过（差异 {score:.2f} < 阈值 {threshold:g}）")
@@ -974,12 +1002,23 @@ def analysis_loop():
                     result = analyzer.analyze_image(frame, analysis_config['think_time'])
 
                     if result:
+                        # 分析器内部的 detect/recognize/engine 耗时
+                        inner = result.get('timings') or {}
+                        timings['detect'] = float(inner.get('detect', 0.0))
+                        timings['recognize'] = float(inner.get('recognize', 0.0))
+                        timings['engine'] = float(inner.get('engine', 0.0))
+
+                        t_render = time.perf_counter()
                         last_analyzed_signature = signature
                         latest_result = result
                         latest_arrow = result.get('arrow')
 
                         # 只推送文本信息，图像单独走 /api/result
                         socketio.emit('analysis_result', serialize_result(result))
+                        timings['render'] = time.perf_counter() - t_render
+
+            timings['total'] = time.perf_counter() - round_start
+            _record_round_timings(timings)
             
             # 等待下一个分析周期
             time.sleep(analysis_config['analysis_interval'])
