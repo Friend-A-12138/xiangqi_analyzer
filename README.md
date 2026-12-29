@@ -380,7 +380,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，108 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，189 个）
 python -m pytest
 
 # Pikafish 引擎测试
