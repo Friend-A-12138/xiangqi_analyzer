@@ -51,6 +51,55 @@ def parse_time_info(time_info) -> float:
     match = re.search(r'(\d+(?:\.\d+)?)', str(time_info or ''))
     return float(match.group(1)) if match else 0.0
 
+
+def parse_uci_info(line: str) -> Optional[Dict]:
+    """解析一行 UCI info 输出，提取 depth/score/pv/nodes 等字段
+
+    Args:
+        line: 引擎输出的一行（如 "info depth 12 score cp 35 pv h2e2 ..."）
+
+    Returns:
+        dict: 解析出的字段；非 info 行或无有效字段时返回 None
+    """
+    if not isinstance(line, str) or not line.startswith('info'):
+        return None
+    if line.startswith('info string'):
+        return None
+
+    parts = line.split()
+    info: Dict = {}
+    try:
+        if 'depth' in parts:
+            info['depth'] = int(parts[parts.index('depth') + 1])
+        if 'seldepth' in parts:
+            info['seldepth'] = int(parts[parts.index('seldepth') + 1])
+
+        if 'score' in parts:
+            idx = parts.index('score')
+            kind = parts[idx + 1] if idx + 1 < len(parts) else ''
+            if kind == 'cp' and idx + 2 < len(parts):
+                cp = int(parts[idx + 2])
+                info['score_cp'] = cp
+                info['score'] = cp / 100.0
+            elif kind == 'mate' and idx + 2 < len(parts):
+                mate = int(parts[idx + 2])
+                info['mate'] = mate
+                info['score'] = f'MateIn{mate}'
+
+        if 'pv' in parts:
+            pv = parts[parts.index('pv') + 1:]
+            if pv:
+                info['pv'] = pv
+                info['move'] = pv[0]
+
+        for key in ('nodes', 'nps', 'time', 'hashfull'):
+            if key in parts and key not in info:
+                info[key] = int(parts[parts.index(key) + 1])
+    except (ValueError, IndexError):
+        return info or None
+
+    return info or None
+
 # 现在可以安全导入
 try:
     from core.chessboard_detector import ChessboardDetector as OriginalDetector
@@ -193,7 +242,7 @@ class PikafishEngine:
         raise TimeoutError(f"引擎响应超时（{max_time}秒）")
 
     def get_best_move(self, fen: str, think_time: int = 8000, depth: int = None,
-                      side_to_move: str = None) -> dict:
+                      side_to_move: str = None, progress_callback=None) -> dict:
         """
         获取最佳走法，增加健壮性处理
 
@@ -202,6 +251,8 @@ class PikafishEngine:
             think_time: 思考时间（毫秒）
             depth: 搜索深度（可选，如果设置则覆盖think_time）
             side_to_move: 走子方 ('w'红 / 'b'黑)，为 None 时自动推断
+            progress_callback: 可选回调，引擎搜索中每收到有效的 info
+                （depth/score/pv）就调用一次，参数为解析后的字典
 
         Returns:
             dict: 包含best_move, score, pv等信息
@@ -236,14 +287,47 @@ class PikafishEngine:
 
             self._send_command(go_command)
 
-            # 接收输出，增加超时缓冲
+            # 接收输出，增加超时缓冲；边读边解析 UCI info 做渐进输出
             wait_time = (think_time / 1000) + 15  # 原时间 + 15秒缓冲
-            responses = self._wait_for_response("bestmove", max_time=wait_time)
+            responses = []
+            pv_line = []
+            deadline = time.time() + wait_time
+            got_bestmove = False
+
+            while time.time() < deadline:
+                if self.process.poll() is not None:
+                    self.crash_count += 1
+                    raise RuntimeError("引擎进程意外终止")
+
+                line = self.process.stdout.readline().strip()
+                if not line:
+                    continue
+                responses.append(line)
+
+                if line.startswith("info"):
+                    parsed = parse_uci_info(line)
+                    if parsed:
+                        if parsed.get("pv"):
+                            pv_line = parsed["pv"]
+                        if progress_callback is not None and (
+                                "depth" in parsed or "score" in parsed):
+                            try:
+                                progress_callback(parsed)
+                            except Exception as cb_error:
+                                logger.debug(f"progress_callback 异常: {cb_error}")
+
+                if "bestmove" in line:
+                    got_bestmove = True
+                    break
+
+            if not got_bestmove:
+                raise TimeoutError(f"引擎响应超时（{wait_time}秒）")
+
+            self.crash_count = 0
 
             # 解析最佳走法
             best_move = None
             score = None
-            pv_line = []
 
             for line in responses:
                 if line.startswith("info") and "score" in line:
@@ -656,16 +740,16 @@ class XiangqiAnalyzer:
             logger.warning(f"模型预热失败（不影响正常运行）: {e}")
             return {'ok': False, 'error': str(e)}
     
-    def analyze_image(self, image: np.ndarray, think_time: int = 2000) -> Optional[Dict]:
-        """
-        分析单张图片
-        
+    def prepare_analysis(self, image: np.ndarray) -> Optional[Dict]:
+        """检测棋盘并准备好 FEN/朝向/置信度等（不调用引擎）
+
+        供实时循环在“稳定帧闸门”之前使用；单图/批量路径用 analyze_image。
+
         Args:
             image: 输入图像
-            think_time: 引擎思考时间（毫秒）
-            
+
         Returns:
-            分析结果字典
+            dict: 检测结果（含 fen/board/view/confidence/keypoints 等）；失败返回 None
         """
         try:
             # 检测棋盘
@@ -695,17 +779,70 @@ class XiangqiAnalyzer:
             # 显式 red/black 直接使用；auto 按原图几何推断（带连续帧迟滞）
             effective_side = self._resolve_player_side(detect_result, board)
             board_view = build_board_view(board, effective_side)
-            
+
+            return {
+                'fen': fen,
+                'layout_pgn': layout_pgn,
+                'board': board,
+                'layout_2d': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row]
+                              for row in board],
+                'view': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row]
+                         for row in board_view['view']],
+                'squares_view': board_view['squares'],
+                'orientation': board_view['orientation'],
+                'scores': detect_result['scores'],
+                'detect_time': detect_result.get('detect_time', 0.0),
+                'time_info': detect_result.get('time_info', ''),
+                'occluded_count': detect_result.get('occluded_count', 0),
+                'player_side': effective_side,
+                'player_side_mode': self.player_side,
+                'keypoints': detect_result.get('keypoints'),
+                'board_corners': detect_result.get('board_corners'),
+                'original_with_keypoints': detect_result['original_with_keypoints'],
+                'transformed_board': detect_result['transformed_board'],
+                'confidence': np.mean(detect_result['scores']),
+                'timings': {
+                    'detect': detect_elapsed,
+                    'recognize': classify_elapsed,
+                },
+            }
+
+        except Exception as e:
+            logger.error(f"分析失败: {e}")
+            return None
+
+    def finish_analysis(self, prepared: Dict, think_time: int = 2000,
+                        progress_callback=None) -> Optional[Dict]:
+        """在已检测结果上提交引擎并组装最终结果
+
+        Args:
+            prepared: prepare_analysis() 的返回值
+            think_time: 引擎思考时间（毫秒）
+            progress_callback: 引擎渐进输出回调（透传 get_best_move）
+
+        Returns:
+            分析结果字典
+        """
+        try:
+            if not prepared:
+                return None
+
+            fen = prepared['fen']
+            board = prepared['board']
+
             # 启动引擎并分析
             self._ensure_engine_started()
             logger.info(f"🤖 引擎分析中（{think_time}ms）...")
 
             t_engine = time.perf_counter()
-            analysis = self.engine.get_best_move(
-                fen, think_time=think_time, side_to_move=self._side_to_move())
+            engine_kwargs = {'think_time': think_time,
+                             'side_to_move': self._side_to_move()}
+            if progress_callback is not None:
+                engine_kwargs['progress_callback'] = progress_callback
+            analysis = self.engine.get_best_move(fen, **engine_kwargs)
             engine_elapsed = time.perf_counter() - t_engine
             metrics.record('engine', engine_elapsed)
-            
+
             if analysis.get("error"):
                 logger.error(f"引擎分析失败: {analysis['error']}")
                 return None
@@ -722,49 +859,46 @@ class XiangqiAnalyzer:
                     logger.warning(f"中文记谱失败: {notation['error']}")
 
             # 箭头坐标：棋盘图坐标 + 原图坐标（实时预览叠加用）
-            arrow = self._build_arrow(best_move, detect_result, board)
-            
-            # 组装最终结果
-            final_result = {
+            arrow = self._build_arrow(best_move, prepared, board)
+
+            final_result = dict(prepared)
+            timings = dict(prepared.get('timings') or {})
+            timings['engine'] = engine_elapsed
+            final_result.update({
                 'timestamp': datetime.now().isoformat(),
-                'fen': fen,
-                'layout_pgn': layout_pgn,
-                'board': board,
-                'layout_2d': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row]
-                              for row in board],
-                'view': [[CATEGORY_MAP_REVERSE.get(cell, cell) for cell in row]
-                         for row in board_view['view']],
-                'squares_view': board_view['squares'],
-                'orientation': board_view['orientation'],
-                'scores': detect_result['scores'],
-                'detect_time': detect_result.get('detect_time', 0.0),
-                'time_info': detect_result.get('time_info', ''),
-                'occluded_count': detect_result.get('occluded_count', 0),
-                'player_side': effective_side,
-                'player_side_mode': self.player_side,
                 'best_move': best_move,
                 'best_move_cn': notation['text'] if notation and notation['ok'] else None,
                 'move_note': notation,
                 'arrow': arrow,
-                'keypoints': detect_result.get('keypoints'),
-                'board_corners': detect_result.get('board_corners'),
                 'score': analysis['score'],
-                'original_with_keypoints': detect_result['original_with_keypoints'],
-                'transformed_board': detect_result['transformed_board'],
-                'confidence': np.mean(detect_result['scores']),
-                'timings': {
-                    'detect': detect_elapsed,
-                    'recognize': classify_elapsed,
-                    'engine': engine_elapsed,
-                }
-            }
-            
+                'timings': timings,
+            })
+
             logger.info(f"✅ 分析完成 - 最佳走法: {final_result['best_move']}")
             return final_result
-            
+
         except Exception as e:
             logger.error(f"分析失败: {e}")
             return None
+
+    def analyze_image(self, image: np.ndarray, think_time: int = 2000,
+                      progress_callback=None) -> Optional[Dict]:
+        """
+        分析单张图片（检测 + 引擎一步完成，用于上传/批量）
+        
+        Args:
+            image: 输入图像
+            think_time: 引擎思考时间（毫秒）
+            progress_callback: 引擎渐进输出回调
+            
+        Returns:
+            分析结果字典
+        """
+        prepared = self.prepare_analysis(image)
+        if prepared is None:
+            return None
+        return self.finish_analysis(prepared, think_time=think_time,
+                                    progress_callback=progress_callback)
     
     def _build_arrow(self, move: Optional[str], detect_result: Dict,
                      board: List[List[str]]) -> Optional[Dict]:

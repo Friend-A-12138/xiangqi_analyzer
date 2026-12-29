@@ -30,6 +30,7 @@ from src.frame_diff import (frame_region_signature, frame_signature,
                             is_frame_changed, roi_from_keypoints)
 from src.metrics import metrics
 from src.config import frame_diff_threshold_for
+from src.stable_gate import StableFrameGate, evaluate_frame_quality
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
 from src.stream_processor import (RTMPStreamProcessor, EmulatorCapture,
@@ -64,6 +65,7 @@ latest_arrow = None
 last_analyzed_signature = None   # 上次真正做分析的帧（ROI）签名
 last_preview_signature = None    # 上次推送预览的帧签名
 last_board_roi = None            # 最近一次检测得到的棋盘 ROI（原图坐标，动态更新）
+frame_gate = StableFrameGate(3)  # 稳定帧闸门：FEN 连续 N 帧一致才提交引擎
 analysis_config = default_config()
 
 # 内网穿透管理器与实际监听端口（用于 ngrok/frp 转发）
@@ -741,7 +743,7 @@ def manage_tunnel():
 @app.route('/api/config', methods=['POST'])
 def update_config():
     """更新配置"""
-    global analyzer, last_analyzed_signature, last_board_roi
+    global analyzer, last_analyzed_signature, last_board_roi, frame_gate
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -761,6 +763,7 @@ def update_config():
         # 场景阈值/输入源可能已变：清空动态 ROI 与签名，下一帧重新检测生成
         last_board_roi = None
         last_analyzed_signature = None
+        frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         
         logger.info(f"配置已更新: {analysis_config}")
         return jsonify({'success': True, 'config': analysis_config, 'warnings': warnings})
@@ -793,6 +796,7 @@ def start_analysis():
         last_analyzed_signature = None
         last_preview_signature = None
         last_board_roi = None
+        frame_gate.reset()
         
         # 启动捕获线程
         capture_thread = threading.Thread(target=capture_loop, daemon=True)
@@ -824,6 +828,7 @@ def stop_analysis():
     last_analyzed_signature = None
     last_preview_signature = None
     last_board_roi = None
+    frame_gate.reset()
     logger.info("分析已停止")
     return jsonify({'success': True})
 
@@ -978,6 +983,23 @@ def handle_disconnect():
 _WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'total')
 
 
+def _emit_engine_progress(info: dict) -> None:
+    """把引擎渐进输出（depth/score/pv）通过 WebSocket 推给前端"""
+    payload = {
+        'depth': info.get('depth'),
+        'seldepth': info.get('seldepth'),
+        'score': info.get('score'),
+        'score_cp': info.get('score_cp'),
+        'mate': info.get('mate'),
+        'move': info.get('move'),
+        'nodes': info.get('nodes'),
+        'nps': info.get('nps'),
+        'time': info.get('time'),
+        'timestamp': datetime.now().isoformat(),
+    }
+    socketio.emit('engine_progress', payload)
+
+
 def _record_round_timings(timings: dict) -> None:
     """记录本轮阶段耗时（Web 层负责的部分）并输出一行分段日志"""
     for stage in _WEB_TIMING_STAGES:
@@ -1111,31 +1133,58 @@ def analysis_loop():
                 metrics.count('frame_diff_checked')
                 if not changed:
                     metrics.count('frame_diff_skipped')
+                    frame_gate.reset()
                     logger.info(f"画面无变化，跳过（ROI 差异 {score:.2f} < 阈值 {threshold:g}）")
                 else:
                     metrics.count('frame_diff_changed')
-                    result = analyzer.analyze_image(frame, analysis_config['think_time'])
+                    prepared = analyzer.prepare_analysis(frame)
 
-                    if result:
-                        # 分析器内部的 detect/recognize/engine 耗时
-                        inner = result.get('timings') or {}
+                    if prepared:
+                        inner = prepared.get('timings') or {}
                         timings['detect'] = float(inner.get('detect', 0.0))
                         timings['recognize'] = float(inner.get('recognize', 0.0))
-                        timings['engine'] = float(inner.get('engine', 0.0))
 
-                        t_render = time.perf_counter()
-                        # 每次检测成功后，都用该帧检测到的棋盘四角重新生成 ROI
-                        new_roi = roi_from_keypoints(
-                            result.get('keypoints'), frame.shape[1], frame.shape[0])
-                        last_board_roi = new_roi
-                        last_analyzed_signature = (
-                            frame_region_signature(frame, new_roi) if new_roi else None)
-                        latest_result = result
-                        latest_arrow = result.get('arrow')
+                        metrics.count('gate_checked')
+                        quality_ok, reason = evaluate_frame_quality(
+                            prepared.get('confidence'), prepared.get('occluded_count'),
+                            analysis_config.get('min_confidence', 0.5))
 
-                        # 只推送文本信息，图像单独走 /api/result
-                        socketio.emit('analysis_result', serialize_result(result))
-                        timings['render'] = time.perf_counter() - t_render
+                        if not quality_ok:
+                            frame_gate.reset()
+                            if '遮挡' in str(reason):
+                                metrics.count('gate_rejected_occluded')
+                            else:
+                                metrics.count('gate_rejected_confidence')
+                            logger.info(f"稳定帧闸门: 拒识（{reason}）")
+                        else:
+                            passed, streak = frame_gate.update(prepared.get('fen'))
+                            if not passed:
+                                metrics.count('gate_waiting')
+                                logger.info("稳定帧闸门: 等待 FEN 连续一致 "
+                                            f"({streak}/{frame_gate.stable_frames})")
+                            else:
+                                metrics.count('gate_passed')
+                                result = analyzer.finish_analysis(
+                                    prepared, analysis_config['think_time'],
+                                    progress_callback=_emit_engine_progress)
+
+                                if result:
+                                    inner = result.get('timings') or {}
+                                    timings['engine'] = float(inner.get('engine', 0.0))
+
+                                    t_render = time.perf_counter()
+                                    # 每次检测成功后，都用该帧检测到的棋盘四角重新生成 ROI
+                                    new_roi = roi_from_keypoints(
+                                        result.get('keypoints'), frame.shape[1], frame.shape[0])
+                                    last_board_roi = new_roi
+                                    last_analyzed_signature = (
+                                        frame_region_signature(frame, new_roi) if new_roi else None)
+                                    latest_result = result
+                                    latest_arrow = result.get('arrow')
+
+                                    # 只推送文本信息，图像单独走 /api/result
+                                    socketio.emit('analysis_result', serialize_result(result))
+                                    timings['render'] = time.perf_counter() - t_render
 
             timings['total'] = time.perf_counter() - round_start
             _record_round_timings(timings)
@@ -1160,10 +1209,11 @@ def init_app(config=None, config_file_path=None, port: int = 5000, tunnel=None):
     Returns:
         dict: 初始化后的配置
     """
-    global analysis_config, config_file, tunnel_manager, web_port
+    global analysis_config, config_file, tunnel_manager, web_port, frame_gate
     
     config_file = config_file_path
     analysis_config = normalize_config(config) if config else load_config(config_file_path)
+    frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
     
     web_port = int(port or 5000)
     if tunnel is not None:

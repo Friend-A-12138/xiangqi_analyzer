@@ -220,6 +220,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
     "Hash": 512
   },
   "onnx_providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+  "stable_frame_count": 3,
+  "min_confidence": 0.5,
   "enable_tunnel": false,
   "tunnel_type": "ngrok",
   "tunnel_config": {
@@ -241,6 +243,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | 物理核数 / 512 | 引擎启动时下发：`Threads` 默认取 CPU 物理核数，`Hash` 单位 MB |
 | `onnx_providers` | CUDA→CPU | ONNX Runtime provider，不可用时自动回退 CPU |
+| `stable_frame_count` | 3 | 稳定帧闸门：FEN 连续 N 帧一致才提交引擎（实时循环） |
+| `min_confidence` | 0.5 | 平均置信度低于该值的帧直接拒识；含遮挡（`x`）的帧一律拒识 |
 | `enable_tunnel` / `tunnel_type` / `tunnel_config` | 关闭 / ngrok | 内网穿透配置 |
 
 完整示例见 [config/config.example.json](config/config.example.json)。配置文件由 Web 设置页读写，修改后重启或保存设置即生效。
@@ -249,6 +253,12 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 > （keypoints，原图坐标）外接矩形重新生成 ROI，棋盘在画面中移动时 ROI 随之更新，不使用固定/硬编码区域。
 > 还没有 ROI 时先执行一次检测。ROI 外部的计时器、动画等变化不再触发分析。
 > 实拍抖动画面请使用 `stream` 场景（默认阈值 12.0）或自行调整 `frame_diff_thresholds`；`frame_diff_threshold` 为旧配置兼容项。
+
+**稳定帧闸门与渐进输出（实时循环）**：检测后先做质量检查——有棋子被遮挡（`x`）或平均置信度低于
+`min_confidence` 的帧直接拒识；通过了质量检查的帧，还需 FEN 连续 `stable_frame_count` 帧一致才提交引擎，
+避免换局/动画中间帧抖动引发误判。引擎搜索过程中会持续解析 UCI `info`（depth/score/pv），
+通过 WebSocket 事件 `engine_progress` 在页面上实时显示当前深度、分数与临时最佳走法；
+`bestmove` 返回后才作为最终结果推送并生效。上传/批量单图分析不受稳定帧闸门影响。
 
 ### 命令行参数
 

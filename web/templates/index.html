@@ -124,6 +124,9 @@
                         <p>等待推荐走法...</p>
                     </div>
                 </div>
+                <div id="engine-progress" class="mt-3 small text-muted">
+                    <i class="bi bi-cpu"></i> 引擎搜索进度：等待分析...
+                </div>
             </div>
         </div>
     </div>
@@ -194,6 +197,30 @@ document.addEventListener('DOMContentLoaded', function() {
     socket.on('analysis_result', function(data) {
         updateAnalysisResult(data);
         updateRecommendation(data);
+        const progressEl = document.getElementById('engine-progress');
+        if (progressEl) {
+            progressEl.innerHTML = '<i class="bi bi-check2-circle"></i> 引擎分析完成（已定稿）';
+        }
+    });
+
+    // 引擎搜索渐进输出：实时显示当前深度与分数
+    socket.on('engine_progress', function(data) {
+        const el = document.getElementById('engine-progress');
+        if (!el) return;
+        let html = '<i class="bi bi-cpu"></i> 引擎实时：深度 ' +
+                   (data.depth !== undefined && data.depth !== null ? data.depth : '-');
+        if (data.seldepth) html += '/' + data.seldepth;
+        if (data.score !== undefined && data.score !== null) {
+            if (typeof data.score === 'string' && data.score.indexOf('MateIn') === 0) {
+                html += '，分数 杀棋 ' + data.score.substring(6) + ' 步';
+            } else {
+                const sc = parseFloat(data.score);
+                if (!isNaN(sc)) html += '，分数 ' + (sc > 0 ? '+' : '') + sc.toFixed(2);
+            }
+        }
+        if (data.move) html += '，当前最佳 ' + data.move;
+        if (data.nodes) html += '，节点 ' + data.nodes;
+        el.innerHTML = html;
     });
 });
 

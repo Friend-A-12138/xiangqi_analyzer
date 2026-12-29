@@ -88,6 +88,9 @@ DEFAULT_CONFIG = {
         'stream': 12.0,
     },
     'onnx_providers': ['CUDAExecutionProvider', 'CPUExecutionProvider'],
+    # 稳定帧闸门：FEN 连续 N 帧一致才提交引擎；低置信度/遮挡帧直接拒识
+    'stable_frame_count': 3,
+    'min_confidence': 0.5,
     'max_users': 5,
     'uci_options': DEFAULT_UCI_OPTIONS,
     'enable_tunnel': False,
@@ -112,6 +115,10 @@ MAX_USERS_RANGE = (1, 20)
 
 # 画面变化阈值（灰度均方差），0 表示不做跳过
 FRAME_DIFF_RANGE = (0.0, 10000.0)
+
+# 稳定帧闸门参数范围
+STABLE_FRAME_RANGE = (1, 30)
+MIN_CONFIDENCE_RANGE = (0.0, 1.0)
 
 
 def config_path() -> Path:
@@ -250,6 +257,14 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
         DEFAULT_CONFIG['frame_diff_threshold'])
     result['frame_diff_thresholds'] = _normalize_frame_diff_thresholds(
         result.get('frame_diff_thresholds'))
+
+    # 稳定帧闸门
+    result['stable_frame_count'] = _clamp_int(
+        result.get('stable_frame_count'), STABLE_FRAME_RANGE,
+        DEFAULT_CONFIG['stable_frame_count'])
+    result['min_confidence'] = _clamp_float(
+        result.get('min_confidence'), MIN_CONFIDENCE_RANGE,
+        DEFAULT_CONFIG['min_confidence'])
 
     # 引擎 UCI 选项（Threads/Hash），未知选项忽略
     result['uci_options'] = _normalize_uci_options(result.get('uci_options'))

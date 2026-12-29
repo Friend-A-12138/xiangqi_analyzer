@@ -20,6 +20,8 @@
     "Hash": 512
   },
   "onnx_providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
+  "stable_frame_count": 3,
+  "min_confidence": 0.5,
   "enable_tunnel": false,
   "tunnel_type": "ngrok",
   "tunnel_config": {

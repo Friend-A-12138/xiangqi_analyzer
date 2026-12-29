@@ -80,15 +80,25 @@ class _TimedAnalyzer:
     def __init__(self):
         self.calls = 0
 
-    def analyze_image(self, image, think_time=2000):
+    def prepare_analysis(self, image):
         self.calls += 1
         return {
             'fen': '4k4/9/9/9/9/9/9/9/9/4K4',
             'detect_time': 0.01,
             'confidence': 0.9,
-            'arrow': None,
-            'timings': {'detect': 0.01, 'recognize': 0.02, 'engine': 0.2},
+            'occluded_count': 0,
+            'keypoints': None,
+            'timings': {'detect': 0.01, 'recognize': 0.02},
         }
+
+    def finish_analysis(self, prepared, think_time=2000, progress_callback=None):
+        result = dict(prepared)
+        result.update({
+            'arrow': None,
+            'best_move': 'h2e2',
+            'timings': dict(prepared.get('timings') or {}, engine=0.2),
+        })
+        return result
 
 
 class _LoopStop(Exception):
@@ -101,7 +111,8 @@ def test_analysis_loop_logs_stage_timings(tmp_path, monkeypatch, caplog):
     webapp.user_manager.users.clear()
     webapp.user_manager.active_sessions.clear()
     webapp.init_app({'engine_path': 'x', 'source_type': 'screen', 'source_value': '',
-                     'analysis_interval': 1, 'think_time': 100},
+                     'analysis_interval': 1, 'think_time': 100,
+                     'stable_frame_count': 1},
                     config_file_path=str(tmp_path / 'config.json'))
     monkeypatch.setattr(webapp, 'screen_capture', _Capture(frame))
 

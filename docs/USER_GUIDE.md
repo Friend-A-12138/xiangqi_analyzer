@@ -42,6 +42,8 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | `Threads=物理核数, Hash=512` | 引擎启动时下发；`Hash` 单位 MB |
 | `onnx_providers` | `["CUDAExecutionProvider","CPUExecutionProvider"]` | 检测模型 provider，不可用时自动回退 CPU |
+| `stable_frame_count` | 3 | 稳定帧闸门：FEN 连续 N 帧一致才提交引擎（仅实时循环） |
+| `min_confidence` | 0.5 | 平均置信度低于该值的帧拒识；含遮挡 `x` 的帧一律拒识 |
 | `enable_tunnel` | false | 是否启用内网穿透 |
 | `tunnel_type` | ngrok | `ngrok` / `frp` |
 | `tunnel_config` | `{}` | ngrok：`auth_token`、`region`；frp：`server_addr`、`server_port`、`token`、`subdomain` |

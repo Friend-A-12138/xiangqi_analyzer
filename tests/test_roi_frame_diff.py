@@ -166,22 +166,35 @@ def test_analysis_loop_dynamic_roi_follows_detection(tmp_path, monkeypatch, capl
             self.calls = []
             self.keypoints_seq = [keypoints_a, keypoints_b, keypoints_b]
 
-        def analyze_image(self, image, think_time=2000):
+        def prepare_analysis(self, image):
             index = min(len(self.calls), len(self.keypoints_seq) - 1)
-            self.calls.append(image)
             return {
                 'fen': '4k4/9/9/9/9/9/9/9/9/4K4',
                 'detect_time': 0.01,
                 'confidence': 0.9,
+                'occluded_count': 0,
                 'arrow': None,
                 'keypoints': self.keypoints_seq[index],
-                'timings': {'detect': 0.01, 'recognize': 0.01, 'engine': 0.01},
+                'timings': {'detect': 0.01, 'recognize': 0.01},
+                '_frame': image,
             }
+
+        def finish_analysis(self, prepared, think_time=2000, progress_callback=None):
+            self.calls.append(prepared['_frame'])
+            result = dict(prepared)
+            result.pop('_frame', None)
+            result.update({
+                'arrow': None,
+                'best_move': 'h2e2',
+                'timings': dict(prepared.get('timings') or {}, engine=0.01),
+            })
+            return result
 
     webapp.user_manager.users.clear()
     webapp.user_manager.active_sessions.clear()
     webapp.init_app({'engine_path': 'x', 'source_type': 'screen', 'source_value': '',
-                     'analysis_interval': 1, 'think_time': 100},
+                     'analysis_interval': 1, 'think_time': 100,
+                     'stable_frame_count': 1},
                     config_file_path=str(tmp_path / 'config.json'))
     monkeypatch.setattr(webapp, 'screen_capture', _Frames(sequence))
     monkeypatch.setattr(webapp.socketio, 'emit', lambda name, payload=None: None)

@@ -29,7 +29,8 @@ class StubEngine:
     def __init__(self):
         self.sides = []
 
-    def get_best_move(self, fen, think_time=2000, depth=None, side_to_move=None):
+    def get_best_move(self, fen, think_time=2000, depth=None, side_to_move=None,
+                      progress_callback=None):
         self.sides.append(side_to_move)
         move = 'e4e5' if side_to_move == 'w' else 'f9e8'
         return {'best_move': move, 'score': 0.1, 'error': None}
