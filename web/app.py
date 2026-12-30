@@ -33,6 +33,7 @@ from src.config import frame_diff_threshold_for
 from src.image_io import ImageDecodeError, decode_image_bytes
 from src.chess_validator import validate_fen
 from src.log_redaction import install_log_redaction, mask_sensitive
+from src.voice_output import build_voice_text
 from src.stable_gate import StableFrameGate, evaluate_frame_quality
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
@@ -152,6 +153,9 @@ def serialize_result(result: dict, include_images: bool = False) -> dict:
     # 关键数值字段做容错，前端会直接调用 toFixed
     data['detect_time'] = safe_float(data.get('detect_time'), 0.0)
     data['confidence'] = safe_float(data.get('confidence'), 0.0)
+
+    # 手机语音播报文本（如 “红方，炮二平五”），/voice 页面直接朗读
+    data['voice_text'] = build_voice_text(data)
 
     if include_images:
         for key in image_keys:
@@ -650,6 +654,16 @@ def _diagnostics_snapshot() -> dict:
         'warmup': get_warmup_state(),
         'player_side': analysis_config.get('player_side', 'red'),
     }
+
+
+@app.route('/voice')
+def voice_page():
+    """手机语音播报页：点“开启语音播报”后，新定稿结果会念出来（蓝牙输出到眼镜）"""
+    session_id = session.get('session_id')
+    if not session_id or not user_manager.is_logged_in(session_id):
+        return redirect(url_for('login'))
+
+    return render_template('voice.html')
 
 
 @app.route('/diagnostics')

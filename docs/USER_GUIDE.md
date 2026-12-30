@@ -117,7 +117,7 @@ python main.py --engine-path Pikafish/src/pikafish.exe \
 
 ```bash
 python test_system.py          # 系统完整性
-python -m pytest               # 202 个单元/接口用例
+python -m pytest               # 209 个单元/接口用例
 python tests/test_pikafish.py <引擎路径>
 python tests/test_debug.py --interactive
 ```

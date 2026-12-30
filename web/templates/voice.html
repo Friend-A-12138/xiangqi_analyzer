@@ -1,0 +1,149 @@
+{% extends "base.html" %}
+
+{% block title %}语音播报 - 中国象棋AI分析器{% endblock %}
+
+{% block content %}
+<div class="text-center">
+    <h3 class="mb-2"><i class="bi bi-volume-up"></i> 语音播报</h3>
+    <p class="text-muted small mb-4">
+        手机已通过蓝牙连接眼镜时，打开本页并点“开启语音播报”，<br>
+        每当分析出新的走法，手机会念出「红方，炮二平五」这样的提示。
+    </p>
+
+    <div class="card mx-auto" style="max-width: 560px;">
+        <div class="card-body py-4">
+            <button id="voice-toggle" class="btn btn-primary btn-lg px-4" type="button">
+                <i class="bi bi-volume-up-fill"></i> 开启语音播报
+            </button>
+            <p id="voice-status" class="mt-3 mb-1 text-muted">未开启</p>
+
+            <div id="voice-move" class="display-6 fw-bold my-3">—</div>
+            <p class="small text-muted mb-0">
+                需要让本页保持在前台（建议手机屏幕常亮）。<br>
+                声音会从手机当前的媒体音频输出（即蓝牙眼镜）播放。<br>
+                分析本身仍在电脑上运行；本页只负责接收结果并念出来。
+            </p>
+        </div>
+    </div>
+
+    <p class="small text-muted mt-3">
+        浏览器需支持 Web Speech API（推荐 Chrome / 系统浏览器）。<br>
+        若提示不支持语音合成，或没有声音，请检查手机是否已连接眼镜、媒体音量是否打开。
+    </p>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+(function() {
+    var enabled = false;
+    var lastKey = null;
+    var btn = document.getElementById('voice-toggle');
+    var statusEl = document.getElementById('voice-status');
+    var moveEl = document.getElementById('voice-move');
+
+    var synth = window.speechSynthesis || null;
+    var SpeechUtterance = window.SpeechSynthesisUtterance || null;
+    var zhVoice = null;
+
+    function pickVoice() {
+        if (!synth) return;
+        try {
+            var voices = synth.getVoices() || [];
+            zhVoice = voices.find(function(v) { return /^zh/i.test(v.lang || ''); }) || null;
+        } catch (e) { zhVoice = null; }
+    }
+    pickVoice();
+    if (synth && synth.addEventListener) {
+        synth.addEventListener('voiceschanged', pickVoice);
+    }
+
+    function speak(text) {
+        if (!synth || !SpeechUtterance) return false;
+        try {
+            synth.cancel();
+            var utterance = new SpeechUtterance(text);
+            utterance.lang = 'zh-CN';
+            utterance.rate = 1.0;
+            utterance.volume = 1.0;
+            if (zhVoice) utterance.voice = zhVoice;
+            synth.speak(utterance);
+            return true;
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function setEnabled(on) {
+        enabled = on;
+        if (on) {
+            btn.innerHTML = '<i class="bi bi-stop-fill"></i> 停止语音播报';
+            btn.className = 'btn btn-danger btn-lg px-4';
+        } else {
+            btn.innerHTML = '<i class="bi bi-volume-up-fill"></i> 开启语音播报';
+            btn.className = 'btn btn-primary btn-lg px-4';
+        }
+    }
+
+    btn.addEventListener('click', function() {
+        if (!enabled) {
+            if (!synth || !SpeechUtterance) {
+                statusEl.textContent = '当前浏览器不支持语音合成，请改用 Chrome 或手机系统浏览器打开本页';
+                return;
+            }
+            setEnabled(true);
+            lastKey = null;
+            statusEl.textContent = '已开启：等待新结果…';
+            // 必须由用户点击触发第一次朗读，手机浏览器才会允许后续自动播报
+            speak('语音播报已开启');
+            requestWakeLock();
+        } else {
+            setEnabled(false);
+            if (synth) {
+                try { synth.cancel(); } catch (e) {}
+            }
+            statusEl.textContent = '已停止语音播报';
+        }
+    });
+
+    var voiceSocket = io();
+    voiceSocket.on('connect', function() {
+        if (enabled) statusEl.textContent = '已连接服务器，等待新结果…';
+    });
+    voiceSocket.on('disconnect', function() {
+        if (enabled) statusEl.textContent = '与服务器的连接已断开，正在重连…';
+    });
+
+    voiceSocket.on('analysis_result', function(data) {
+        if (!enabled || !data) return;
+        var text = data.voice_text;
+        if (!text) return;
+        // 同一个局面 + 同一句播报只念一次（服务端已有 FEN 去重，这里是双保险）
+        var key = (data.fen || '') + '|' + text;
+        if (key === lastKey) return;
+        lastKey = key;
+        moveEl.textContent = text;
+        if (!speak(text)) {
+            statusEl.textContent = '浏览器语音合成调用失败，请检查系统语音设置';
+        } else {
+            statusEl.textContent = '正在播报：' + text;
+        }
+    });
+
+    // 屏幕常亮（浏览器支持且页面为安全上下文时生效；否则忽略）
+    var wakeLock = null;
+    function requestWakeLock() {
+        try {
+            if (navigator.wakeLock && document.visibilityState === 'visible') {
+                navigator.wakeLock.request('screen').then(function(lock) {
+                    wakeLock = lock;
+                }).catch(function() {});
+            }
+        } catch (e) {}
+    }
+    document.addEventListener('visibilitychange', function() {
+        if (!document.hidden && enabled) requestWakeLock();
+    });
+})();
+</script>
+{% endblock %}
