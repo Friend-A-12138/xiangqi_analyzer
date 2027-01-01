@@ -66,6 +66,8 @@ screen_capture = None
 capture_thread = None
 analysis_thread = None
 running = False
+analysis_run_id = 0   # 分析轮次编号：start/stop/配置更新时递增；旧任务返回后按它丢弃
+analysis_thread_gen = 0   # 分析线程代数：仅 start 时递增，用于旧线程在重启后退出
 latest_result = None
 latest_arrow = None
 last_analyzed_signature = None   # 上次真正做分析的帧（ROI）签名
@@ -861,7 +863,7 @@ def manage_tunnel():
 def update_config():
     """更新配置"""
     global analyzer, last_analyzed_signature, last_board_roi, frame_gate, last_analyzed_fen, last_analyzed_side
-    global _analyzer_rebuild_error
+    global _analyzer_rebuild_error, analysis_run_id
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -892,6 +894,7 @@ def update_config():
         last_analyzed_side = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         _analyzer_rebuild_error = None
+        analysis_run_id += 1
         
         logger.info(f"配置已更新: {mask_sensitive(analysis_config)}")
         return jsonify({'success': True, 'config': analysis_config, 'warnings': warnings})
@@ -905,6 +908,7 @@ def start_analysis():
     """开始分析"""
     global running, analyzer, capture_thread, analysis_thread, latest_arrow
     global last_analyzed_signature, last_preview_signature, last_board_roi, last_analyzed_fen, last_analyzed_side
+    global analysis_run_id, analysis_thread_gen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -920,6 +924,8 @@ def start_analysis():
             return jsonify({'error': error}), 400
         
         running = True
+        analysis_run_id += 1
+        analysis_thread_gen += 1
         latest_arrow = None  # 新一轮分析前清掉旧箭头，避免叠加到新画面上
         last_analyzed_signature = None
         last_preview_signature = None
@@ -948,12 +954,14 @@ def start_analysis():
 def stop_analysis():
     """停止分析"""
     global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_board_roi, last_analyzed_fen, last_analyzed_side
+    global analysis_run_id
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
         return jsonify({'error': '未登录'}), 401
     
     running = False
+    analysis_run_id += 1
     latest_arrow = None
     last_analyzed_signature = None
     last_preview_signature = None
@@ -1233,11 +1241,13 @@ def analysis_loop():
     """分析循环"""
     global latest_result, latest_arrow, last_analyzed_signature, last_board_roi
     global last_analyzed_fen, last_analyzed_side
-    global analyzer, _analyzer_rebuild_error
+    global analyzer, _analyzer_rebuild_error, analysis_run_id, analysis_thread_gen
     
-    while running:
+    my_thread_gen = analysis_thread_gen
+    while running and my_thread_gen == analysis_thread_gen:
         try:
             round_start = time.perf_counter()
+            run_id = analysis_run_id
             timings = {}
 
             # 获取最新帧
@@ -1319,6 +1329,9 @@ def analysis_loop():
                                 frame_gate.reset()
                                 metrics.count('gate_rejected_invalid')
                                 logger.info(f"稳定帧闸门: 拒识（FEN 非法: {fen_reason}）")
+                            elif run_id != analysis_run_id or not running:
+                                # 已停止 / 重启 / 改配置：本帧作废，不更新闸门、不提交引擎
+                                logger.debug("分析轮次已变化，丢弃过期帧")
                             else:
                                 passed, streak = frame_gate.update(fen)
                                 if not passed:
@@ -1334,11 +1347,17 @@ def analysis_loop():
                                     logger.info(f"FEN 未变化，跳过重复引擎提交（{fen}）")
                                 else:
                                     metrics.count('gate_passed')
+
+                                    def _progress(info, _run_id=run_id):
+                                        # 搜索中途被停止/重启/改配置：不再推送过期进度
+                                        if _run_id == analysis_run_id and running:
+                                            _emit_engine_progress(info)
+
                                     result = analyzer.finish_analysis(
                                         prepared, analysis_config['think_time'],
-                                        progress_callback=_emit_engine_progress)
+                                        progress_callback=_progress)
 
-                                    if result:
+                                    if result and run_id == analysis_run_id and running:
                                         inner = result.get('timings') or {}
                                         timings['engine'] = float(inner.get('engine', 0.0))
 
