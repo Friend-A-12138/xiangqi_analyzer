@@ -86,6 +86,9 @@ def test_config_save_while_running_rebuilds_analyzer(tmp_path, monkeypatch):
     assert webapp.analyzer is None
     assert old_analyzer.quit_calls == 1
 
+    # 配置更新会释放输入源对象（R08）；真实运行时由 capture_loop 重建
+    monkeypatch.setattr(webapp, 'screen_capture', _Capture(frames))
+
     new_analyzer = _FakeAnalyzer()
     get_calls = {'n': 0}
 

@@ -895,6 +895,8 @@ def update_config():
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         _analyzer_rebuild_error = None
         analysis_run_id += 1
+        # 输入源可能已改（RTMP 地址/模拟器窗口），释放旧的采集对象
+        _release_capture_sources()
         
         logger.info(f"配置已更新: {mask_sensitive(analysis_config)}")
         return jsonify({'success': True, 'config': analysis_config, 'warnings': warnings})
@@ -933,6 +935,7 @@ def start_analysis():
         last_analyzed_fen = None
         last_analyzed_side = None
         frame_gate.reset()
+        _release_capture_sources()
         
         # 启动捕获线程
         capture_thread = threading.Thread(target=capture_loop, daemon=True)
@@ -969,6 +972,7 @@ def stop_analysis():
     last_analyzed_fen = None
     last_analyzed_side = None
     frame_gate.reset()
+    _release_capture_sources()
     logger.info("分析已停止")
     return jsonify({'success': True})
 
@@ -1155,6 +1159,20 @@ def _record_round_timings(timings: dict) -> None:
         logger.info(f"⏱ 分段耗时: {parts}")
 
 
+def _release_capture_sources():
+    """停止并释放当前输入源对象（切换 RTMP 地址/模拟器窗口/停止分析时用）"""
+    global stream_processor, emulator_capture, screen_capture
+
+    if stream_processor is not None:
+        try:
+            stream_processor.stop()
+        except Exception as e:
+            logger.warning(f"停止视频流处理器失败: {e}")
+    stream_processor = None
+    emulator_capture = None
+    screen_capture = None
+
+
 def capture_loop():
     """捕获循环"""
     global stream_processor, emulator_capture, screen_capture, last_preview_signature
@@ -1166,18 +1184,32 @@ def capture_loop():
             t_capture = time.perf_counter()
             
             if analysis_config['source_type'] == 'stream':
+                wanted_url = analysis_config['source_value']
+                # 地址变了就释放旧处理器并新建（R08）
+                if (stream_processor is not None
+                        and getattr(stream_processor, 'stream_url', None) != wanted_url):
+                    try:
+                        stream_processor.stop()
+                    except Exception as e:
+                        logger.warning(f"停止旧视频流处理器失败: {e}")
+                    stream_processor = None
                 if not stream_processor or not stream_processor.is_running():
-                    if analysis_config['source_value']:
-                        stream_processor = RTMPStreamProcessor(analysis_config['source_value'])
+                    if wanted_url:
+                        stream_processor = RTMPStreamProcessor(wanted_url)
                         stream_processor.start()
                 
                 if stream_processor and stream_processor.is_running():
                     frame = stream_processor.get_latest_frame()
             
             elif analysis_config['source_type'] == 'emulator':
+                wanted_name = analysis_config['source_value'] or 'MuMu'
+                # 模拟器名称/窗口标题变了就重建截图对象（R08）
+                if (emulator_capture is not None
+                        and getattr(emulator_capture, 'emulator_name', None) != wanted_name):
+                    emulator_capture = None
                 if not emulator_capture:
                     # source_value 既可以是模拟器名称，也可以是完整窗口标题
-                    emulator_capture = EmulatorCapture(analysis_config['source_value'] or 'MuMu')
+                    emulator_capture = EmulatorCapture(wanted_name)
                 
                 frame = emulator_capture.capture()
             
