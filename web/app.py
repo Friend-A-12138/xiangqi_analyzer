@@ -156,7 +156,10 @@ def serialize_result(result: dict, include_images: bool = False) -> dict:
     data['confidence'] = safe_float(data.get('confidence'), 0.0)
 
     # 手机语音播报文本（如 “红方，炮二平五”），/voice 页面直接朗读
-    data['voice_text'] = build_voice_text(data)
+    # 模拟检测器的演示结果（mock=True）不允许产生语音播报
+    is_mock = bool(data.get('mock'))
+    data['mock'] = is_mock
+    data['voice_text'] = None if is_mock else build_voice_text(data)
 
     if include_images:
         for key in image_keys:
@@ -210,7 +213,8 @@ def get_analyzer():
             classifier_model_path=analysis_config.get('classifier_model_path', ''),
             player_side=analysis_config.get('player_side', 'red'),
             uci_options=analysis_config.get('uci_options'),
-            onnx_providers=analysis_config.get('onnx_providers')
+            onnx_providers=analysis_config.get('onnx_providers'),
+            allow_mock_detector=analysis_config.get('allow_mock_detector', False)
         )
         logger.info(f"✅ 分析器已按需初始化 (player_side={analysis_config.get('player_side')})")
         return analyzer, None

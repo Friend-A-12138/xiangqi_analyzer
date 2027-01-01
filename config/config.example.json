@@ -5,6 +5,7 @@
   "source_type": "file",
   "source_value": "",
   "player_side": "red",
+  "allow_mock_detector": false,
   "think_time": 2000,
   "analysis_interval": 3,
   "frame_diff_threshold": 3.0,

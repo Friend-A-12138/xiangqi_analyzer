@@ -612,6 +612,7 @@ class ChessboardDetector:
                 scores = corrected_scores
 
             return {
+                'mock': False,
                 'original_with_keypoints': original_bgr,
                 'transformed_board': transformed_bgr,
                 'cell_labels_str': cell_labels_str,
@@ -674,6 +675,7 @@ class ChessboardDetector:
         
         # 返回原始图像作为占位符
         return {
+            'mock': True,
             'original_with_keypoints': image,
             'transformed_board': image,
             'cell_labels_str': cell_labels_str,
@@ -694,7 +696,8 @@ class XiangqiAnalyzer:
     def __init__(self, engine_path: str, pose_model_path: str, classifier_model_path: str, 
                  detector_inverted: bool = None, player_side: str = None,
                  uci_options: Optional[Dict[str, int]] = None,
-                 onnx_providers: Optional[list] = None):
+                 onnx_providers: Optional[list] = None,
+                 allow_mock_detector: bool = False):
         """
         初始化分析器
         
@@ -706,11 +709,14 @@ class XiangqiAnalyzer:
             player_side: 我方执子 (red/black/auto)，为 None 时按红方处理
             uci_options: 引擎启动时下发的 UCI 选项（Threads/Hash 等）
             onnx_providers: ONNX Runtime provider 列表，默认 CUDA -> CPU
+            allow_mock_detector: 是否允许检测器不可用时使用模拟棋盘做演示
+                （默认 False：正常模式直接拒绝，不会提交引擎或产生语音）
         """
         self.engine_path = engine_path
         self.detector_inverted = detector_inverted
         self.player_side = player_side if player_side in ('red', 'black', 'auto') else 'red'
         self.uci_options = dict(uci_options or {})
+        self.allow_mock_detector = bool(allow_mock_detector)
 
         # auto 模式：本帧实际生效的执子（red/black），首帧立即生效，切换需连续 3 帧
         self._effective_side = self.player_side if self.player_side in ('red', 'black') else None
@@ -762,6 +768,13 @@ class XiangqiAnalyzer:
                 logger.error("棋盘检测失败")
                 return None
 
+            is_mock = bool(detect_result.get('mock'))
+            if is_mock and not getattr(self, 'allow_mock_detector', False):
+                logger.error("检测器不可用（仅能生成模拟棋盘）；正常模式拒绝生成推荐。"
+                             "请初始化 Chinese_Chess_Recognition 子模块后重启；"
+                             "演示用途请在配置中显式开启 allow_mock_detector。")
+                return None
+
             metrics.record('detect', detect_elapsed)
             stage_times = detect_result.get('stage_times') or {}
             classify_elapsed = float(stage_times.get('classify') or 0.0)
@@ -781,6 +794,7 @@ class XiangqiAnalyzer:
             board_view = build_board_view(board, effective_side)
 
             return {
+                'mock': is_mock,
                 'fen': fen,
                 'layout_pgn': layout_pgn,
                 'board': board,

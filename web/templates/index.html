@@ -314,6 +314,9 @@ function updateAnalysisResult(data) {
     const orientation = data.orientation;
 
     let html = '<div class="mb-3">';
+    if (data.mock) {
+        html += '<div class="alert alert-warning"><i class="bi bi-exclamation-triangle"></i> 演示模式：检测器不可用，当前为模拟棋盘数据（不是真实识别结果）</div>';
+    }
     html += `<p><strong>检测时间:</strong> ${Number(data.detect_time || 0).toFixed(3)}s</p>`;
     html += `<p><strong>置信度:</strong> ${Number(data.confidence || 0).toFixed(3)}</p>`;
     html += '<p><strong>FEN:</strong> <code>' + data.fen + '</code></p>';

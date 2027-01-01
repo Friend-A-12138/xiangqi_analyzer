@@ -235,6 +235,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "source_type": "file",
   "source_value": "",
   "player_side": "red",
+  "allow_mock_detector": false,
   "think_time": 2000,
   "analysis_interval": 3,
   "frame_diff_threshold": 3.0,
@@ -261,6 +262,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `engine_path` | 空 | Pikafish 可执行文件路径 |
 | `source_type` / `source_value` | `file` / 空 | `file`、`stream`（流地址）、`emulator`（名称或窗口标题）、`screen`（`x,y,w,h`） |
 | `player_side` | `red` | 我方执子：`red` 红方走子 / `black` 黑方走子 / `auto` 按原图红帅与黑将的上下位置推断用户方（红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换）；棋盘朝向随其变化 |
+| `allow_mock_detector` | `false` | 默认 `false`：检测器子模块不可用时直接拒绝（不提交引擎、不产生语音）。仅演示用途可设为 `true`，结果会带 `mock: true`、`voice_text: null`，界面显示“演示模式”警告 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
 | `analysis_interval` | 3 | 实时分析间隔（秒） |
 | `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），`0` 表示不跳过；`frame_diff_thresholds` 缺失该场景时作为回退 |
