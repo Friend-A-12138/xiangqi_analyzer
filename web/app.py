@@ -73,6 +73,7 @@ last_preview_signature = None    # 上次推送预览的帧签名
 last_board_roi = None            # 最近一次检测得到的棋盘 ROI（原图坐标，动态更新）
 last_analyzed_fen = None         # 最近一次成功 finish_analysis 的 FEN（与 side 一起去重）
 last_analyzed_side = None        # 该次成功结果的 player_side（红/黑/auto 解析后的实际值）
+_analyzer_rebuild_error = None   # 运行中重建分析器失败的信息（用于去重日志）
 frame_gate = StableFrameGate(3)  # 稳定帧闸门：FEN 连续 N 帧一致才提交引擎
 analysis_config = default_config()
 
@@ -860,6 +861,7 @@ def manage_tunnel():
 def update_config():
     """更新配置"""
     global analyzer, last_analyzed_signature, last_board_roi, frame_gate, last_analyzed_fen, last_analyzed_side
+    global _analyzer_rebuild_error
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -874,14 +876,22 @@ def update_config():
         for problem in warnings:
             logger.warning(f"配置检查: {problem}")
         
-        # 配置变化后丢弃旧分析器，下次分析时按新配置重建
+        # 配置变化后丢弃旧分析器（释放引擎进程）；若分析仍在运行，
+        # analysis_loop 会在下一轮按新配置自动重建（R06）
+        old_analyzer = analyzer
         analyzer = None
+        if old_analyzer is not None:
+            try:
+                old_analyzer.quit()
+            except Exception as e:
+                logger.debug(f"关闭旧分析器失败: {e}")
         # 场景阈值/输入源可能已变：清空动态 ROI 与签名，下一帧重新检测生成
         last_board_roi = None
         last_analyzed_signature = None
         last_analyzed_fen = None
         last_analyzed_side = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
+        _analyzer_rebuild_error = None
         
         logger.info(f"配置已更新: {mask_sensitive(analysis_config)}")
         return jsonify({'success': True, 'config': analysis_config, 'warnings': warnings})
@@ -1223,6 +1233,7 @@ def analysis_loop():
     """分析循环"""
     global latest_result, latest_arrow, last_analyzed_signature, last_board_roi
     global last_analyzed_fen, last_analyzed_side
+    global analyzer, _analyzer_rebuild_error
     
     while running:
         try:
@@ -1242,6 +1253,23 @@ def analysis_loop():
                 frame = screen_capture.capture_window(
                     region=parse_region(analysis_config['source_value']))
             timings['capture'] = time.perf_counter() - t_capture
+            
+            # 配置更新后 analyzer 会被清空；仍在运行时按新配置自动重建，
+            # 避免“仍显示运行中但后续帧不再分析、再次开始又提示已在运行”(R06)
+            if analyzer is None and running:
+                analyzer, rebuild_error = get_analyzer()
+                if rebuild_error:
+                    if rebuild_error != _analyzer_rebuild_error:
+                        logger.warning(f"分析器重建失败，等待配置修正: {rebuild_error}")
+                    _analyzer_rebuild_error = rebuild_error
+                else:
+                    _analyzer_rebuild_error = None
+                    last_board_roi = None
+                    last_analyzed_signature = None
+                    last_analyzed_fen = None
+                    last_analyzed_side = None
+                    frame_gate.reset()
+                    logger.info("分析器已按新配置重建，继续分析")
             
             # 分析帧
             if frame is not None and analyzer:
