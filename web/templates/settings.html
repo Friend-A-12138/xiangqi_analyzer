@@ -74,6 +74,14 @@
                             <div class="form-text">
                                 支持: MuMu, 雷电, BlueStacks, Nox, LDPlayer等；也可直接填写完整窗口标题
                             </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" id="auto-play"
+                                       {% if config.auto_play %}checked{% endif %}>
+                                <label class="form-check-label" for="auto-play">分析完成后自动点击走法（自动下棋）</label>
+                                <div class="form-text">
+                                    仅模拟器模式生效：先点击走法起点，再点击目标点；请保持模拟器窗口可见且不要被其他窗口遮挡。己方走子后会等待对手走子再继续。
+                                </div>
+                            </div>
                         </div>
                         
                         <div class="mb-3" id="screen-config" style="display: none;">
@@ -558,6 +566,7 @@ function saveSettings(event) {
         source_type: sourceType,
         source_value: sourceValue,
         source_values: sourceValues,
+        auto_play: document.getElementById('auto-play').checked,
         player_side: document.getElementById('player-side').value,
         think_time: parseInt(document.getElementById('think-time').value),
         analysis_interval: parseInt(document.getElementById('analysis-interval').value),

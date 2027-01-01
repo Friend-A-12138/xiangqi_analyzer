@@ -86,6 +86,8 @@ DEFAULT_CONFIG = {
     'player_side': 'red',
     # 仅演示用途：检测器不可用时是否允许用模拟棋盘生成推荐（默认 False）
     'allow_mock_detector': False,
+    # 仅模拟器输入：引擎分析完成后自动点击走法起点/终点（默认关闭）
+    'auto_play': False,
     'think_time': 2000,
     'analysis_interval': 3,
     'frame_diff_threshold': 3.0,
@@ -318,6 +320,7 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     # 布尔参数（兼容 "true"/1 这类来自JSON或表单的值）
     result['enable_tunnel'] = _to_bool(result['enable_tunnel'])
     result['allow_mock_detector'] = _to_bool(result.get('allow_mock_detector', False))
+    result['auto_play'] = _to_bool(result.get('auto_play', False))
 
     return result
 

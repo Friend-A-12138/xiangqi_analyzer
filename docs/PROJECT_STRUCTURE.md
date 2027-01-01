@@ -83,7 +83,7 @@ xiangqi_analyzer/
 
 ## 🧪 测试结构
 
-- `tests/`：pytest 套件（当前收集 267 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端 8 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
+- `tests/`：pytest 套件（当前收集 276 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋 9 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
 - `test_system.py`：独立系统冒烟（模块、目录/文件、类与路由、依赖版本，共 8 项）。
 - `tests/test_debug.py`、`tests/test_pikafish.py`：脚本式调试/真实引擎检查，默认被 `pytest.ini` 排除，需手动运行。
-- 完整测试策略、测试方案、测试点、8 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。
+- 完整测试策略、测试方案、测试点、9 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。

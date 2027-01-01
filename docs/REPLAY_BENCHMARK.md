@@ -66,7 +66,7 @@ python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect
 实时分析循环每轮输出一行 INFO 日志：
 
 ```text
-⏱ 分段耗时: capture=12.3ms diff=0.5ms detect=38.0ms recognize=20.1ms engine=2004.0ms render=4.2ms total=2080.5ms
+⏱ 分段耗时: capture=12.3ms diff=0.5ms detect=38.0ms recognize=20.1ms engine=2004.0ms render=4.2ms auto_play=0.0ms total=2080.5ms
 ```
 
 | 阶段 | 来源 |
@@ -77,6 +77,7 @@ python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect
 | `recognize` | 透视变换 + 棋子分类耗时（`stage_times.classify`） |
 | `engine` | `PikafishEngine.get_best_move()` 墙钟耗时（含思考时间） |
 | `render` | 结果序列化 + WebSocket 推送耗时 |
+| `auto_play` | 模拟器自动下棋的两次点击及间隔耗时（仅开启自动下棋时记录） |
 | `total` | 本轮循环总耗时 |
 
 预览采集循环另有 `preview_capture` / `preview_render` 两项指标（不打印 INFO 日志，诊断页可见）。

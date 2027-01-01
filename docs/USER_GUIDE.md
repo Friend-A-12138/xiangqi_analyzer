@@ -36,6 +36,7 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `source_value` | 空 | 当前 `source_type` 生效的输入源值，由 `source_values[source_type]` 同步，见「输入源配置」 |
 | `source_values` | `{"file":"","stream":"rtmp://127.0.0.1:1935/live/xiangqi","emulator":"MuMu","screen":""}` | 各输入源分别记住的最后保存值；设置页切换输入源时自动填入对应值，没有历史记录时使用这里的默认值 |
 | `player_side` | `red` | 我方执子：`red` / `black` / `auto`，同时决定棋盘显示朝向。`auto` 按原图红帅/黑将上下位置推断：红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换 |
+| `auto_play` | false | 仅模拟器模式：引擎分析完成后自动点击推荐走法的起点和终点（默认关闭）。要求模拟器窗口可见且未被遮挡；己方走子生效后等待对手走子再继续；非模拟器输入不会点击 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
 | `analysis_interval` | 3 | 实时分析间隔（秒） |
 | `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），0 不跳过；场景化阈值缺失时回退 |
@@ -71,6 +72,8 @@ python main.py --engine-path Pikafish/src/pikafish.exe \
 | 视频流 `stream` | `rtmp://localhost/live/chess` | OpenCV 打开 RTMP/RTSP 流 |
 | 模拟器 `emulator` | `MuMu` 或完整窗口标题 | 设置页可点「刷新窗口」选择 |
 | 屏幕 `screen` | `100,100,800,600` | `x,y,width,height`，留空为全屏；支持中文逗号 |
+
+> 模拟器自动下棋：在设置页「模拟器」配置中勾选「分析完成后自动点击走法（自动下棋）」。开启后引擎每给出一步推荐，会按检测到的棋盘位置先点击起点、再点击目标点；仅模拟器输入生效，模拟器窗口必须可见且不被其他窗口遮挡。请从轮到我方走子时开始分析；己方走子生效后（检测到点击后的新局面）会等待对手走子，再分析并点击下一手。使用 `auto` 执子时请确保 auto 判断准确；初次使用建议先观察一两步确认点击落点。
 
 图片上传会按 EXIF Orientation 自动校正方向；HEIC（iPhone 照片）需安装可选依赖
 `pip install -r requirements-heic.txt`（pillow-heif），未安装时会提示转为 JPEG。
@@ -128,7 +131,7 @@ python main.py --engine-path Pikafish/src/pikafish.exe \
 
 ```bash
 python test_system.py          # 系统完整性
-python -m pytest               # 267 个单元/接口用例
+python -m pytest               # 276 个单元/接口用例
 python tests/test_pikafish.py <引擎路径>
 python tests/test_debug.py --interactive
 ```

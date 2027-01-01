@@ -1,0 +1,144 @@
+"""模拟器自动下棋：把引擎推荐走法换算为屏幕坐标并点击起点/终点
+
+仅用于本地模拟器窗口（pyautogui 截图坐标 = 窗口截图左上角 + 帧内坐标）。
+所有鼠标动作都可由调用方注入 clicker，便于无 GUI 环境下测试。
+"""
+
+import logging
+import math
+import time
+from typing import Callable, Optional, Sequence, Tuple
+
+from .xiangqi_notation import square_to_rowcol
+
+logger = logging.getLogger(__name__)
+
+DEFAULT_CLICK_DELAY = 0.15
+
+
+def board_after_move(board, move: str):
+    """返回执行 UCI 走法后的棋盘副本；非法输入返回 None
+
+    Args:
+        board: FEN 顺序的 10x9 棋盘（`.` 为空，大写红/小写黑）
+        move: 形如 h2e2 的 UCI 坐标
+    """
+    if not board or not isinstance(move, str) or len(move) < 4:
+        return None
+    try:
+        from_row, from_col = square_to_rowcol(move[:2])
+        to_row, to_col = square_to_rowcol(move[2:4])
+    except ValueError:
+        return None
+
+    try:
+        if len(board) != 10 or any(len(row) != 9 for row in board):
+            return None
+        piece = board[from_row][from_col]
+    except (TypeError, IndexError):
+        return None
+    if not piece or piece in ('.', 'x', 'X'):
+        return None
+
+    next_board = [list(row) for row in board]
+    next_board[from_row][from_col] = '.'
+    next_board[to_row][to_col] = piece
+    return next_board
+
+
+def board_to_fen(board) -> Optional[str]:
+    """把棋盘副本转成棋盘部分 FEN（不含走子方等后缀）"""
+    if not board:
+        return None
+    parts = []
+    for row in board:
+        empty = 0
+        text = ''
+        for cell in row:
+            if cell in ('.', 'x', 'X'):
+                empty += 1
+            else:
+                if empty:
+                    text += str(empty)
+                    empty = 0
+                text += cell
+        if empty:
+            text += str(empty)
+        parts.append(text)
+    return '/'.join(parts)
+
+
+def expected_fen_after_move(board, move: str) -> Optional[str]:
+    """计算推荐走法执行后的局面 FEN（用于识别己方走子是否已生效）"""
+    return board_to_fen(board_after_move(board, move))
+
+
+def move_screen_points(arrow, origin: Sequence[float]):
+    """把 arrow.original 的帧内坐标换算为屏幕坐标
+
+    Args:
+        arrow: 分析结果中的 arrow 字段
+        origin: 截图左上角在屏幕上的 (x, y) 坐标
+
+    Returns:
+        tuple | None: ((起点 screen x,y), (终点 screen x,y))；数据无效返回 None
+    """
+    if not isinstance(arrow, dict) or not origin or len(origin) < 2:
+        return None
+    original = arrow.get('original')
+    if not isinstance(original, dict):
+        return None
+    start = original.get('from')
+    end = original.get('to')
+    if not (isinstance(start, (list, tuple)) and len(start) >= 2
+            and isinstance(end, (list, tuple)) and len(end) >= 2):
+        return None
+
+    try:
+        ox, oy = float(origin[0]), float(origin[1])
+        points = (
+            (ox + float(start[0]), oy + float(start[1])),
+            (ox + float(end[0]), oy + float(end[1])),
+        )
+    except (TypeError, ValueError):
+        return None
+
+    if not all(math.isfinite(value) for point in points for value in point):
+        return None
+    return tuple((int(round(x)), int(round(y))) for x, y in points)
+
+
+class EmulatorAutoPlayer:
+    """执行模拟器窗口上的两次点击（先起点、后终点）"""
+
+    def __init__(self, click_delay: float = DEFAULT_CLICK_DELAY,
+                 clicker: Optional[Callable[[int, int], None]] = None,
+                 sleeper: Optional[Callable[[float], None]] = None):
+        self.click_delay = max(0.0, float(click_delay))
+        self._clicker = clicker
+        self._sleep = sleeper or time.sleep
+
+    def _click_at(self, x: int, y: int) -> None:
+        if self._clicker is not None:
+            self._clicker(x, y)
+            return
+        import pyautogui  # 延迟导入：无 GUI/无 pyautogui 的环境仍可导入分析器
+        pyautogui.click(x, y)
+
+    def play(self, arrow, origin: Sequence[float]) -> bool:
+        """点击推荐走法的起点和终点；成功返回 True"""
+        points = move_screen_points(arrow, origin)
+        if points is None:
+            logger.warning("自动下棋：箭头或窗口原点无效，跳过点击")
+            return False
+        try:
+            self._click_at(*points[0])
+            if self.click_delay:
+                self._sleep(self.click_delay)
+            self._click_at(*points[1])
+        except Exception as e:
+            logger.warning(f"自动下棋：鼠标点击失败: {e}")
+            return False
+        logger.info(
+            f"自动下棋：已点击起点 {points[0]} → 终点 {points[1]}")
+        return True

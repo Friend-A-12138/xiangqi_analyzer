@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
-> 适用仓库：`xiangqi_analyzer`（`feature_round5`）  
-> 文档基线：2027-01-01，pytest 收集 **267** 个用例，系统冒烟脚本 **8/8** 通过。  
+> 适用仓库：`xiangqi_analyzer`（`feature_round5`）
+> 文档基线：2027-01-01，pytest 收集 **276** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -11,6 +11,7 @@
 - 棋盘检测、FEN 生成和中文记谱错误导致推荐/语音不可用；
 - 实时分析的并发、超时、停止/重启、配置热更新与输入源切换导致旧结果污染；
 - 设置页保存、配置持久化和密码/token 日志泄露；
+- 模拟器自动下棋误点、对手回合重复点击或窗口移动后坐标失配；
 - 浏览器页面、手机语音页和回放基准的功能回归。
 
 提交质量门槛：
@@ -28,6 +29,7 @@
 | 单元测试 | pytest | 记谱、FEN、几何/箭头、配置、日志脱敏、指标、状态机等纯逻辑 | 每次提交 |
 | 隔离集成测试 | pytest + 替身对象 | Flask 接口、实时循环、引擎 UCI 假进程、配置/用户流程、回放 runner | 每次提交 |
 | 并发/超时测试 | pytest + `threading.Event`/队列 | 引擎请求串行、停止/重启、写入失败、迟到响应、停止时在途搜索 | 每次提交 |
+| 模拟器自动下棋测试 | pytest + 假窗口/注入 clicker | 走法后局面推导、帧坐标加窗口原点、点击顺序与失败安全、对手回合抑制 | 每次提交 |
 | 可选真实模型端到端 | pytest + 真实 ONNX 检测器/桩引擎 | 上传旋转图时 auto 执子、朝向与中文记谱 | 模型子模块资产存在时 |
 | 系统冒烟 | `test_system.py`（脚本式） | 模块导入、目录/文件、类与路由、依赖版本 | 每次提交前及部署前 |
 | 手工专项 | `tests/test_debug.py`、`tests/test_pikafish.py` | 交互式调试与真实 Pikafish 引擎检查 | 需要时手动运行，默认排除 |
@@ -52,6 +54,7 @@
 | 假采集/帧序列 | 控制帧差、ROI 移动、稳定帧闸门与采集失败 | `test_roi_frame_diff.py`、`test_gate_detection_failure.py`、`test_source_switch.py` |
 | 假检测器/假 ONNX 运行时 | 验证模拟检测器拒绝、provider 选择/注入/回退与预热 | `test_mock_detector.py`、`test_onnx_runtime.py`、`test_warmup.py` |
 | Node + 假 Wake Lock | 直接执行真实 `/voice` 脚本，检查锁申请/释放时序 | `test_voice_wake_lock.py` |
+| 注入 clicker/sleeper 的自动下棋器 | 验证点击坐标、点击顺序和间隔，不移动真实鼠标 | `test_auto_play.py` |
 | 临时图片/视频/set 目录 | 上传、EXIF/HEIC、回放 runner 的输入输出 | `tmp_path`、`test_image_io.py`、`test_replay_scripts.py` |
 
 
@@ -90,9 +93,9 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**267 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**276 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
-- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18。
+- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 9。
 
 ## 4. 测试点矩阵
 
@@ -110,11 +113,12 @@ python tests/test_debug.py --interactive
 | 实时生命周期 | 运行中改配置重建、停止/重启丢弃在途结果、切换输入源释放旧对象、独立上传不污染视频执子、启动重置防抖 | `test_runtime_config_rebuild.py`、`test_stop_inflight.py`、`test_source_switch.py`、`test_upload_side_independence.py` |
 | 预览/箭头刷新 | 底图签名不变时箭头变化也推送、旧局面清箭头、箭头重投影、去重不重复推送 | `test_preview_arrow_refresh.py`、`test_dedup_roi_arrow_tracking.py` |
 | 诊断/日志/回放 | 指标计数、诊断 API/页面、稳定通过/去重/实际提交区分、脱敏幂等、回放汇总、实时回放与 Web 计数一致 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py` |
+| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击 | `test_auto_play.py`、`test_stream_processor` 相关替身 |
 | 可选真实 E2E | 真实检测器 + 桩引擎：旋转图 auto 判黑、朝向、走子方与中文记谱 | `test_auto_side_e2e.py`（资产存在时） |
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **267** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **276** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -126,6 +130,7 @@ python tests/test_debug.py --interactive
 | F | 实时分析链路、去重与运行状态 | 49 |
 | G | 诊断、指标、日志与离线回放 | 28 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
+| I | 模拟器自动下棋 | 9 |
 
 ### A. 配置、用户与设置持久化（36 个）
 
@@ -631,6 +636,24 @@ python tests/test_debug.py --interactive
 | `test_upload_original_image_auto_infers_red` | 原图（红方在下）+ auto → 仍判红 |
 | `test_upload_rotated_image_explicit_sides_unchanged` | 显式 red/black 行为不变：black → 黑在下按黑走；red → 红在下按红走 |
 
+### I. 模拟器自动下棋（9 个）
+
+验证自动下棋的坐标换算、点击执行、安全边界与对手回合抑制；默认配置关闭，鼠标点击通过注入替身验证，不移动真实鼠标。
+
+#### `tests/test_auto_play.py`（9 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_expected_fen_after_move_and_capture` | 应用 UCI 走法生成期望局面且不修改原棋盘；空起点/非法走法返回 None，并验证棋盘转 FEN。 |
+| `test_move_screen_points_adds_window_origin_and_rounds` | 箭头帧内坐标加模拟器窗口原点并四舍五入；无效箭头、原点或非数值返回 None。 |
+| `test_auto_player_clicks_start_then_destination_with_pause` | 验证先点击起点、等待设定间隔、再点击终点；无效箭头不产生点击。 |
+| `test_auto_player_click_failure_is_reported_without_raising` | 鼠标点击抛异常时返回 False、不继续点击终点，且不把异常冒泡到分析线程。 |
+| `test_window_rect_and_capture_origin_from_pyautogui` | 假 pyautogui 窗口验证窗口矩形与截图原点(left, top)；窗口最小化或找不到返回 None。 |
+| `test_auto_play_setting_defaults_off_and_roundtrips` | auto_play 默认 False，字符串 true 可规范化；POST 保存后运行配置和设置页开关读取生效。 |
+| `test_auto_play_clicks_only_for_emulator_real_result_matching_window` | 关闭开关、非模拟器输入、mock 演示结果、窗口位置变化时均不点击；条件满足才按屏幕坐标点击。 |
+| `test_auto_play_waits_for_opponent_after_own_move` | 己方点击后记住预期新局面，检测到该局面时抑制下一次点击；对手走子改变局面后才允许再次点击。 |
+| `test_analysis_loop_triggers_auto_play_after_engine_result` | 用假模拟器帧和假分析器运行真实 analysis_loop，确认引擎完成后触发两次点击并记录预期新局面。 |
+
 ## 6. issue #1 修复专项回归映射（R01–R19）
 
 每个问题的修复提交均包含对应回归测试；完整的问题描述和验收过程见 GitHub issue #1。
@@ -705,6 +728,7 @@ python tests/test_debug.py --interactive
 - **真实引擎/模型端到端**：默认套件使用假进程和桩检测；可增加显式环境变量开关的 `Pikafish + ONNX` 端到端用例（真实开局、悔棋/换局、GPU/CPU provider）。
 - **浏览器 DOM/真实移动端**：`test_voice_wake_lock.py` 在 Node 中验证脚本事件与锁对象，尚未覆盖真实浏览器点击、语音权限弹窗、蓝牙音频路由与屏幕实际常亮；可用 Playwright/真机人工验收补充。
 - **真实视频流/模拟器**：当前用假帧和假流处理器验证地址切换与重建，尚无真实 RTMP 推拉流、断线重连、模拟器窗口捕捉集成测试。
+- **自动下棋真实窗口**：自动下棋的坐标和回合逻辑通过假窗口/注入 clicker 验证，尚未在真实 MuMu/雷电窗口上做鼠标、DPI 缩放、窗口焦点和点击生效时延的端到端校验；这部分适合作为下一步双盘性能观察的实机验收。
 - **性能回归**：已有回放 runner 与阶段耗时/计数输出，但未设置硬件相关的 CI 性能阈值；建议固定硬件和回放集，对 `--realtime` 的 `detect_ms`/`engine_ms`/跳过率做趋势对比。
 - **覆盖率与静态质量**：未配置 pytest-cov/ruff 门禁；可先引入 `pytest-cov` 生成报告，重点关注实时循环、异常分支和浏览器脚本的遗漏路径。
 - **真实硬件/长稳测试**：长时运行（数小时）内存/线程/引擎重启、多个并发上传、手机浏览器后台切换与 Wake Lock 自动恢复，适合作为发布前人工/soak 测试补充。

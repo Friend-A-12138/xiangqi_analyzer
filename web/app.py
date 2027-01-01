@@ -35,6 +35,7 @@ from src.realtime_pipeline import (board_tracking_from_prepared,
                                    check_frame_change, evaluate_prepared)
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.voice_output import build_voice_text
+from src.auto_player import EmulatorAutoPlayer, expected_fen_after_move
 from src.stable_gate import StableFrameGate
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
@@ -80,6 +81,8 @@ last_analyzed_side = None        # 该次成功结果的 player_side（红/黑/a
 _analyzer_rebuild_error = None   # 运行中重建分析器失败的信息（用于去重日志）
 frame_gate = StableFrameGate(3)  # 稳定帧闸门：FEN 连续 N 帧一致才提交引擎
 analysis_config = default_config()
+auto_player = EmulatorAutoPlayer()
+auto_play_expected_fen = None   # 自动下棋点击后预期到达的局面（识别己方走子是否生效）
 
 # 内网穿透管理器与实际监听端口（用于 ngrok/frp 转发）
 tunnel_manager = None
@@ -911,6 +914,7 @@ def update_config():
     global analyzer, last_analyzed_signature, last_board_roi, frame_gate, last_analyzed_fen, last_analyzed_side
     global _analyzer_rebuild_error, analysis_run_id
     global latest_arrow, last_preview_signature, last_preview_arrow
+    global auto_play_expected_fen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -942,6 +946,7 @@ def update_config():
         latest_arrow = None
         last_preview_signature = None
         last_preview_arrow = None
+        auto_play_expected_fen = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         _analyzer_rebuild_error = None
         analysis_run_id += 1
@@ -960,7 +965,7 @@ def start_analysis():
     """开始分析"""
     global running, analyzer, capture_thread, analysis_thread, latest_arrow
     global last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
-    global analysis_run_id, analysis_thread_gen
+    global analysis_run_id, analysis_thread_gen, auto_play_expected_fen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -989,6 +994,7 @@ def start_analysis():
         last_board_roi = None
         last_analyzed_fen = None
         last_analyzed_side = None
+        auto_play_expected_fen = None
         frame_gate.reset()
         _release_capture_sources()
         
@@ -1012,7 +1018,7 @@ def start_analysis():
 def stop_analysis():
     """停止分析"""
     global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
-    global analysis_run_id
+    global analysis_run_id, auto_play_expected_fen
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -1027,6 +1033,7 @@ def stop_analysis():
     last_board_roi = None
     last_analyzed_fen = None
     last_analyzed_side = None
+    auto_play_expected_fen = None
     frame_gate.reset()
     _release_capture_sources()
     logger.info("分析已停止")
@@ -1184,7 +1191,7 @@ def handle_disconnect():
 
 # 后台线程
 # 分析循环里由 Web 层计时的阶段；detect/recognize/engine 由分析器内部计时并写入 metrics
-_WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'total')
+_WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'auto_play', 'total')
 
 
 def _emit_engine_progress(info: dict) -> None:
@@ -1227,6 +1234,58 @@ def _release_capture_sources():
     stream_processor = None
     emulator_capture = None
     screen_capture = None
+
+
+def _maybe_auto_play(result: dict, frame_origin) -> bool:
+    """模拟器模式自动下棋：点击推荐走法起点/终点，并在对手回合不重复点击"""
+    global auto_play_expected_fen
+
+    if not analysis_config.get('auto_play', False):
+        return False
+    if analysis_config.get('source_type') != 'emulator':
+        return False
+    if not result or result.get('mock') or emulator_capture is None:
+        return False
+    if frame_origin is None:
+        logger.warning("自动下棋：当前帧缺少模拟器窗口坐标，跳过点击")
+        return False
+
+    arrow = result.get('arrow')
+    if not arrow:
+        logger.info("自动下棋：本局没有可点击的目标走法")
+        return False
+
+    fen = result.get('fen')
+    if auto_play_expected_fen is not None and fen == auto_play_expected_fen:
+        # 己方刚点击后检测到的新局面：现在轮到对手走子，等待下一次局面变化
+        logger.info("自动下棋：己方走子已生效，等待对手走子")
+        return False
+
+    # 窗口在分析期间移动/最小化时，旧帧坐标已不能代表当前屏幕位置
+    get_origin = getattr(emulator_capture, 'get_capture_origin', None)
+    if callable(get_origin):
+        try:
+            current_origin = get_origin()
+        except Exception as e:
+            logger.debug(f"自动下棋：读取模拟器窗口位置失败: {e}")
+            current_origin = None
+        if current_origin is None or tuple(current_origin) != tuple(frame_origin):
+            logger.warning("自动下棋：模拟器窗口位置已变化或不可用，跳过本次点击")
+            return False
+
+    expected_fen = expected_fen_after_move(
+        result.get('board'), result.get('best_move'))
+    if not expected_fen:
+        logger.warning("自动下棋：无法计算点击后的局面，跳过本次点击")
+        return False
+
+    if not auto_player.play(arrow, frame_origin):
+        return False
+
+    auto_play_expected_fen = expected_fen
+    logger.info(
+        f"自动下棋：已点击 {result.get('best_move')}，等待对手走子")
+    return True
 
 
 def capture_loop():
@@ -1345,12 +1404,20 @@ def analysis_loop():
 
             # 获取最新帧
             frame = None
+            frame_origin = None
             t_capture = time.perf_counter()
             
             if analysis_config['source_type'] == 'stream' and stream_processor:
                 frame = stream_processor.get_latest_frame()
             elif analysis_config['source_type'] == 'emulator' and emulator_capture:
                 frame = emulator_capture.capture()
+                if frame is not None and analysis_config.get('auto_play', False):
+                    get_origin = getattr(emulator_capture, 'get_capture_origin', None)
+                    if callable(get_origin):
+                        try:
+                            frame_origin = get_origin()
+                        except Exception as e:
+                            logger.debug(f"读取模拟器窗口原点失败: {e}")
             elif analysis_config['source_type'] == 'screen' and screen_capture:
                 # 区域格式非法时返回 None，按全屏截图
                 frame = screen_capture.capture_window(
@@ -1464,6 +1531,14 @@ def analysis_loop():
                                     # 只推送文本信息，图像单独走 /api/result
                                     socketio.emit('analysis_result', serialize_result(result))
                                     timings['render'] = time.perf_counter() - t_render
+                                    if (analysis_config.get('auto_play', False)
+                                            and analysis_config.get('source_type') == 'emulator'):
+                                        t_auto = time.perf_counter()
+                                        try:
+                                            _maybe_auto_play(result, frame_origin)
+                                        except Exception as e:
+                                            logger.warning(f"自动下棋执行失败: {e}")
+                                        timings['auto_play'] = time.perf_counter() - t_auto
                     else:
                         # 检测明确失败（prepare_analysis 返回 None）：本帧不属于
                         # 连续稳定序列，必须清空此前累计的一致帧计数（R11）。

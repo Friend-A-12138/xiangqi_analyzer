@@ -60,7 +60,7 @@ python main.py
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | 267 passed |
+| `python -m pytest` | 276 passed |
 | `python test_system.py` | 8/8 |
 | 单图端到端（真实检测器 + 真实 Pikafish） | FEN/中文记谱/箭头/图像均正常 |
 | GPU 检测 | provider 为 CUDA，0.028s（CPU 0.216s） |

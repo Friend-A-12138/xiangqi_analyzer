@@ -277,7 +277,32 @@ class ScreenCapture:
         except Exception as e:
             logger.error(f"截图失败: {e}")
             return None
-    
+
+    def get_window_rect(self, window_title: str = None) -> Optional[Tuple[int, int, int, int]]:
+        """返回 pyautogui 截图使用的窗口屏幕矩形 (left, top, width, height)
+
+        EmulatorCapture.capture() 在没有 region 时按该窗口矩形截图，因此帧内
+        坐标 + (left, top) 就是屏幕点击坐标。mss 路径不按窗口标题截取，返回 None。
+        """
+        if self.capture_method != 'pyautogui' or not window_title:
+            return None
+        try:
+            import pyautogui
+            windows = pyautogui.getWindowsWithTitle(window_title)
+            if not windows:
+                return None
+            window = windows[0]
+            if getattr(window, 'isMinimized', False):
+                return None
+            left, top = int(window.left), int(window.top)
+            width, height = int(window.width), int(window.height)
+            if width <= 0 or height <= 0:
+                return None
+            return left, top, width, height
+        except Exception as e:
+            logger.debug(f"获取模拟器窗口位置失败: {e}")
+            return None
+
     def _capture_pyautogui(self, window_title: str = None, region: Tuple[int, int, int, int] = None) -> Optional[np.ndarray]:
         """使用pyautogui截图"""
         import pyautogui
@@ -403,6 +428,20 @@ class EmulatorCapture:
             return None
         
         return self.screen_capture.capture_window(self.window_title, region)
+
+    def get_capture_origin(self) -> Optional[Tuple[int, int]]:
+        """返回当前截图画面的屏幕原点 (left, top)，供自动下棋换算点击坐标"""
+        if not self.window_title:
+            self.window_title = self._find_emulator_window()
+        if not self.window_title:
+            return None
+        get_rect = getattr(self.screen_capture, 'get_window_rect', None)
+        if not callable(get_rect):
+            return None
+        rect = get_rect(self.window_title)
+        if not rect:
+            return None
+        return int(rect[0]), int(rect[1])
     
     def is_emulator_running(self) -> bool:
         """检查模拟器是否正在运行"""
