@@ -172,6 +172,10 @@ def serialize_result(result: dict, include_images: bool = False) -> dict:
 
     return data
 
+class ConfigSaveError(RuntimeError):
+    """配置文件写入失败（内存配置尚未替换）"""
+
+
 def apply_config_update(data: dict) -> dict:
     """把接口提交的配置合并进当前配置并写回文件
     
@@ -222,8 +226,10 @@ def apply_config_update(data: dict) -> dict:
         merged['frame_diff_thresholds'] = existing_thresholds
     
     updated = normalize_config(merged)
+    # 先持久化候选配置，确认落盘成功后才替换运行配置（R16）。
+    if not save_config(updated, config_file):
+        raise ConfigSaveError("配置文件保存失败，请检查保存路径和写入权限")
     analysis_config.update(updated)
-    save_config(analysis_config, config_file)
     return analysis_config
 
 def get_analyzer():
@@ -862,7 +868,10 @@ def manage_tunnel():
     
     data = request.get_json(silent=True) or {}
     if data:
-        apply_config_update(data)
+        try:
+            apply_config_update(data)
+        except ConfigSaveError as e:
+            return jsonify({'error': str(e)}), 500
     
     tunnel_config = analysis_config.get('tunnel_config', {})
     
@@ -942,7 +951,7 @@ def update_config():
         
     except Exception as e:
         logger.error(f"更新配置失败: {e}")
-        return jsonify({'error': str(e)}), 500
+        return jsonify({'success': False, 'error': str(e)}), 500
 
 @app.route('/api/start', methods=['POST'])
 def start_analysis():
