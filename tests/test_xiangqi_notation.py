@@ -23,10 +23,14 @@ def test_square_to_rowcol():
     assert square_to_rowcol('i9') == (0, 8)
 
 
-def test_file_number_is_one_based_from_left():
-    """列号沿 a-i 从 1 开始"""
-    assert file_number(0) == 1
-    assert file_number(8) == 9
+def test_file_number_depends_on_side():
+    """红方路号从右往左（a=九…i=一），黑方从左往右（a=1…i=9）"""
+    assert file_number(0, 'red') == 9
+    assert file_number(8, 'red') == 1
+    assert file_number(7, 'red') == 2
+    assert file_number(0, 'black') == 1
+    assert file_number(8, 'black') == 9
+    assert file_number(7, 'black') == 8
 
 
 def test_number_text_by_side():
@@ -36,10 +40,15 @@ def test_number_text_by_side():
 
 
 def test_red_cannon_to_center():
-    """红炮二平五（经典开局）"""
-    board = board_with((7, 1, 'C'))
-    result = move_to_chinese(board, 'b2e2')
+    """红炮二平五：h2e2（xqbase 标准示例）"""
+    board = board_with((7, 7, 'C'))
+    result = move_to_chinese(board, 'h2e2')
     assert result['ok'] and result['text'] == '炮二平五'
+
+    # 另一门炮在 b2 → 炮八平五
+    board_b = board_with((7, 1, 'C'))
+    result_b = move_to_chinese(board_b, 'b2e2')
+    assert result_b['ok'] and result_b['text'] == '炮八平五'
 
 
 def test_black_knight_uses_arabic_numbers():
@@ -50,24 +59,32 @@ def test_black_knight_uses_arabic_numbers():
 
 
 def test_red_knight_advance():
-    """马二进三：起点 b0、终点 c2"""
-    board = board_with((9, 1, 'N'))
-    result = move_to_chinese(board, 'b0c2')
+    """马二进三：h0g2；马八进七：b0c2（右/左马）"""
+    board = board_with((9, 7, 'N'))
+    result = move_to_chinese(board, 'h0g2')
     assert result['ok'] and result['text'] == '马二进三'
+
+    board_b = board_with((9, 1, 'N'))
+    result_b = move_to_chinese(board_b, 'b0c2')
+    assert result_b['ok'] and result_b['text'] == '马八进七'
 
 
 def test_red_pawn_advance():
-    """兵七进一：起点 g3"""
+    """兵三进一：g3g4；兵七进一：c3c4（红方从右往左数）"""
     board = board_with((6, 6, 'P'))
     result = move_to_chinese(board, 'g3g4')
-    assert result['ok'] and result['text'] == '兵七进一'
+    assert result['ok'] and result['text'] == '兵三进一'
+
+    board_c = board_with((6, 2, 'P'))
+    result_c = move_to_chinese(board_c, 'c3c4')
+    assert result_c['ok'] and result_c['text'] == '兵七进一'
 
 
 def test_red_rook_flat_move():
-    """车一平二：横向移动跟目标列"""
+    """车九平八：a0b0（红方 a 为九路、b 为八路）"""
     board = board_with((9, 0, 'R'))
     result = move_to_chinese(board, 'a0b0')
-    assert result['ok'] and result['text'] == '车一平二'
+    assert result['ok'] and result['text'] == '车九平八'
 
 
 def test_black_rook_flat_move():
@@ -78,10 +95,10 @@ def test_black_rook_flat_move():
 
 
 def test_red_advisor_uses_target_file():
-    """仕四进五：相/仕/马 的进/退跟目标列"""
+    """仕六进五：相/仕/马 的进/退跟目标列（d 为六路、e 为五路）"""
     board = board_with((9, 3, 'A'))
     result = move_to_chinese(board, 'd0e1')
-    assert result['ok'] and result['text'] == '仕四进五'
+    assert result['ok'] and result['text'] == '仕六进五'
 
 
 def test_two_rooks_same_file_front_and_back():
@@ -107,10 +124,14 @@ def test_black_two_pawns_same_file_front_and_back():
 
 
 def test_retreat_notation():
-    """红方后退"""
+    """红方后退：b 为八路，炮八退一"""
     board = board_with((7, 1, 'C'))
     result = move_to_chinese(board, 'b2b1')
-    assert result['ok'] and result['text'] == '炮二退一'
+    assert result['ok'] and result['text'] == '炮八退一'
+
+    board_h = board_with((7, 7, 'C'))
+    result_h = move_to_chinese(board_h, 'h2h1')
+    assert result_h['ok'] and result_h['text'] == '炮二退一'
 
 
 def test_three_same_file_pawns_use_front_middle_back():

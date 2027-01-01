@@ -24,6 +24,17 @@ def test_build_voice_text_fallbacks():
     assert build_voice_text('not a dict') is None
 
 
+def test_red_notation_and_voice_use_standard_file_numbers():
+    """红方路号从右往左：h2e2 → 炮二平五 → 语音“红方，炮二平五”"""
+    from src.xiangqi_notation import move_to_chinese
+
+    board = [['.'] * 9 for _ in range(10)]
+    board[7][7] = 'C'  # 红炮在 h2
+    result = move_to_chinese(board, 'h2e2')
+    assert result['text'] == '炮二平五'
+    assert build_voice_text({'best_move_cn': result['text'], 'player_side': 'red'}) == '红方，炮二平五'
+
+
 def test_serialize_result_includes_voice_text():
     data = webapp.serialize_result({
         'fen': '4k4/9/9/9/9/9/9/9/9/3K5',

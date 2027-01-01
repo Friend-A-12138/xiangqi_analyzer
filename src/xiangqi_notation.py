@@ -5,7 +5,8 @@
 规则：
 - 行文用“棋子 + 列号 + 进/退/平 + 数字”
 - 红方用中文数字（一二三…），黑方用阿拉伯数字（123…）
-- 列号沿 FEN/UCI 坐标统一从 a 到 i 编号 1-9（红黑同向；等价于“各自从右手边数起”）
+- 列号按走子方自己的视角“从右往左”数：
+  红方 a–i 对应 九路…一路（file = 9 - col），黑方 a–i 对应 1路…9路（file = col + 1）
 - 车/炮/兵/卒/帅/将的进/退后面跟移动的行数；马/相/仕的进/退后面跟目标列
 - 同一列有多个同种棋子时按《象棋竞赛规则》用位置标记代替列号：
   2 个用 前/后，3 个用 前/中/后，4 个用 前/二/三/后，5 个用 前/二/三/四/后；
@@ -60,9 +61,19 @@ def square_to_rowcol(square: str) -> tuple:
     return BOARD_ROWS - 1 - rank, file_index
 
 
-def file_number(col: int) -> int:
-    """列号（1-9，沿 FEN 坐标从 a 到 i）"""
-    return col + 1
+def file_number(col: int, side: str = 'red') -> int:
+    """列号（1-9），按走子方自己的视角从右往左数
+
+    红方：a-i 依次为 九路…一路（9 - col）；
+    黑方：a-i 依次为 1路…9路（col + 1）。
+
+    Args:
+        col: FEN/UCI 列号（0 = a）
+        side: 'red' 或 'black'
+    """
+    if side == 'black':
+        return col + 1
+    return BOARD_COLS - col
 
 
 def number_text(value: int, is_red: bool) -> str:
@@ -129,7 +140,7 @@ def move_to_chinese(board: List[List[str]], move: str,
         label = labels[front_first_rows.index(from_row)]
         head = label + _piece_name(piece)
     else:
-        head = _piece_name(piece) + number_text(file_number(from_col), is_red)
+        head = _piece_name(piece) + number_text(file_number(from_col, side), is_red)
 
     if to_row == from_row:
         action = '平'
@@ -139,7 +150,7 @@ def move_to_chinese(board: List[List[str]], move: str,
         action = '进' if to_row > from_row else '退'
 
     if action == '平' or piece in FILE_SUFFIX_PIECES:
-        suffix = number_text(file_number(to_col), is_red)
+        suffix = number_text(file_number(to_col, side), is_red)
     else:
         suffix = number_text(abs(to_row - from_row), is_red)
 
