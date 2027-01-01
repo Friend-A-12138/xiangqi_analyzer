@@ -4,7 +4,7 @@
 
 ```bash
 python test_system.py                     # 模块/目录/路由自检
-python -m pytest                          # 278 个用例
+python -m pytest                          # 296 个用例
 python tests/test_pikafish.py <引擎路径>   # 引擎专项检查
 python tests/test_debug.py                # 通用调试工具
 ```
@@ -150,6 +150,21 @@ python -c "import onnxruntime as ort; ort.preload_dlls(); s=ort.InferenceSession
 - 引擎分析失败（局面不合法、引擎未配置）；
 - 画面中未识别到完整棋盘；
 - 走法坐标越界（识别错误）。
+
+## 🖱️ MuMu IPC 增强问题
+
+### 「检测 MuMu IPC」未通过
+
+页面会给出具体原因，常见情况及处理：
+
+- **未找到 MuMu 安装目录**：确认 MuMu 正在运行；仍失败时手动填写安装根目录（包含 `shell` 或 `nx_device` 的目录，例如本机验证环境的 `D:\YXArkNights-12.0`）。
+- **缺少 `external_renderer_ipc.dll`**：安装目录/版本不满足 MuMu IPC 前置条件，或路径填到了错误层级；可改用默认窗口方式。
+- **DLL 加载失败**：确认使用 64 位 Python、MuMu 安装完整；必要时切换默认窗口方式。
+- **连接实例失败**：确认模拟器已启动、实例编号正确（主实例通常为 0）；多开时填写对应实例编号。
+- **当前分析运行中**：检测按钮与分析共用模拟器控制通道，请先停止分析再检测。
+- 检测通过但未显示性能百分比：通常是未找到匹配窗口，窗口截图基准不可测；MuMu IPC 本身仍可用，百分比只比较截图采集阶段。
+
+MuMu IPC 配置变化（安装路径、实例编号、切换到模拟器源）后需要重新检测；已启用的配置允许直接修改思考时间等无关参数。检测不通过或运行时连接失败时不会静默回退到鼠标点击，可手动切回「窗口截图 + 系统鼠标」。
 
 ## 🔓 内网穿透问题
 

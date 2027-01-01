@@ -24,6 +24,7 @@ xiangqi_analyzer/
 │   ├── side_inference.py         # auto 执子推断（原图几何）+ 3 帧迟滞稳定器
 │   ├── onnx_runtime.py           # ONNX provider 选择、DLL 预加载、会话注入
 │   ├── stream_processor.py       # RTMP/屏幕/模拟器截图
+│   ├── mumu_ipc.py               # 可选 MuMu IPC 增强控制（外部渲染器截图/触控、前置检测）
 │   └── tunnel_service.py         # ngrok/frp 内网穿透
 │
 ├── web/
@@ -53,6 +54,7 @@ xiangqi_analyzer/
 | `src/frame_diff.py` | 160×120 灰度签名 + 均方差，判断画面是否变化 |
 | `src/side_inference.py` | auto：把红帅/黑将投影回原图比较上下位置推断用户方；连续 3 帧一致才切换 |
 | `src/onnx_runtime.py` | 选择可用 provider、`preload_dlls()`、包装 `InferenceSession` 注入 providers |
+| `src/mumu_ipc.py` | 可选的 MuMu 外部渲染器 IPC 控制：进程/注册表目录探测、DLL 加载、RGBA 截图、单指触控、前置条件检测与采集基准 |
 | `web/app.py` | 路由、上传/批量、实时循环、用户管理、隧道控制、结果序列化 |
 
 ## 🔄 数据流
@@ -83,7 +85,7 @@ xiangqi_analyzer/
 
 ## 🧪 测试结构
 
-- `tests/`：pytest 套件（当前收集 278 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋 9 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
+- `tests/`：pytest 套件（当前收集 296 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制 10 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
 - `test_system.py`：独立系统冒烟（模块、目录/文件、类与路由、依赖版本，共 8 项）。
 - `tests/test_debug.py`、`tests/test_pikafish.py`：脚本式调试/真实引擎检查，默认被 `pytest.ini` 排除，需手动运行。
-- 完整测试策略、测试方案、测试点、9 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。
+- 完整测试策略、测试方案、测试点、10 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。

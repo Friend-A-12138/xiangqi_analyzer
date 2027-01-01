@@ -118,6 +118,13 @@ class EmulatorAutoPlayer:
         self._clicker = clicker
         self._sleep = sleeper or time.sleep
 
+    def with_clicker(self, clicker: Callable[[int, int], None]):
+        """返回保留点击间隔与休眠实现的同配置播放器，换用指定点击后端。"""
+        return EmulatorAutoPlayer(
+            click_delay=self.click_delay,
+            clicker=clicker,
+            sleeper=self._sleep)
+
     def _click_at(self, x: int, y: int) -> None:
         if self._clicker is not None:
             self._clicker(x, y)

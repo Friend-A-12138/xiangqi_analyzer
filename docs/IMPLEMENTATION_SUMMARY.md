@@ -50,13 +50,15 @@
 | `uci_options` | Threads=物理核数，Hash=512 | 启动时下发 |
 | `onnx_providers` | CUDA→CPU | 不可用自动回退 |
 | `source_type/source_value` | file/空 | 见使用指南 |
+| `emulator_control_mode` | `window` | `window` 为通用窗口方式；`mumu_ipc` 为 MuMu IPC 增强（需检测通过） |
+| `mumu_install_path/mumu_instance_index` | 空/0 | MuMu 安装根目录（留空自动探测）与多开实例编号 |
 | `enable_tunnel/tunnel_*` | 关闭/ngrok | 可选 |
 
 ## 🧪 验证结果
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | **278 passed** |
+| `python -m pytest` | **296 passed** |
 | `python test_system.py` | **8/8** |
 | GPU provider 实测 | 会话 provider 为 `['CUDAExecutionProvider','CPUExecutionProvider']` |
 | GPU 加速 | CPU 0.216s → GPU 0.028s（约 7.8×），首次推理 11.9s |

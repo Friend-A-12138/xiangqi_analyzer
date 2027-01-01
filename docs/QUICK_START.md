@@ -77,6 +77,7 @@ Windows 也可以双击 `start.bat`，Linux/macOS 用 `./start.sh`。
 2. 设置页配置信号源与「我方执子」
 3. 保存后返回首页点击「开始分析」
 4. 实时预览上会叠加走法箭头；画面无变化时日志显示 `画面无变化，跳过`
+5. 可选 MuMu IPC 增强模式：Windows MuMu 可在「模拟器控制方式」中选择 MuMu IPC 并点击「检测 MuMu IPC」，通过后才能保存；默认仍是通用的窗口截图 + 鼠标方式
 
 ## 6. 验证安装
 
@@ -84,7 +85,7 @@ Windows 也可以双击 `start.bat`，Linux/macOS 用 `./start.sh`。
 # 系统完整性
 python test_system.py
 
-# 单元测试（278 个）
+# 单元测试（296 个）
 python -m pytest
 
 # 引擎自检

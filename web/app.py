@@ -36,6 +36,8 @@ from src.realtime_pipeline import (board_tracking_from_prepared,
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.voice_output import build_voice_text
 from src.auto_player import EmulatorAutoPlayer, expected_fen_after_move
+from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
+                          check_mumu_ipc)
 from src.stable_gate import StableFrameGate
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
@@ -234,6 +236,35 @@ def apply_config_update(data: dict) -> dict:
         raise ConfigSaveError("配置文件保存失败，请检查保存路径和写入权限")
     analysis_config.update(updated)
     return analysis_config
+
+
+def _mumu_ipc_validation_needed(data: dict) -> bool:
+    """判断本次配置提交是否属于启用/切换 MuMu IPC 控制方式。
+
+    已启用的模式允许在不重新检测的情况下修改思考时间等无关参数；只有从
+    窗口方式切换、切换到模拟器源，或改变 MuMu 安装路径/实例号时才必须
+    前置检测。检测失败不会保存配置。
+    """
+    old_mode = analysis_config.get('emulator_control_mode', 'window')
+    old_source = analysis_config.get('source_type')
+    new_source = data.get('source_type', old_source)
+    new_mode = data.get('emulator_control_mode', old_mode)
+    if new_source != 'emulator' or new_mode != CONTROL_MODE_MUMU_IPC:
+        return False
+
+    old_path = str(analysis_config.get('mumu_install_path', '') or '')
+    new_path = str(data.get('mumu_install_path', old_path) or '').strip()
+    old_index = analysis_config.get('mumu_instance_index', 0)
+    new_index = data.get('mumu_instance_index', old_index)
+    try:
+        old_index = int(old_index)
+        new_index = int(new_index)
+    except (TypeError, ValueError):
+        new_index = old_index
+    return (old_mode != CONTROL_MODE_MUMU_IPC
+            or old_source != 'emulator'
+            or old_path != new_path
+            or old_index != new_index)
 
 def get_analyzer():
     """获取分析器实例，未初始化时按当前配置创建
@@ -786,6 +817,62 @@ def list_windows():
         logger.error(f"获取窗口列表失败: {e}")
         return jsonify({'windows': [], 'error': str(e)})
 
+@app.route('/api/emulator/mumu_ipc/check', methods=['POST'])
+def api_check_mumu_ipc():
+    """检测 MuMu IPC 前置条件，并基准比较截图采集耗时（不点击游戏）。"""
+    session_id = session.get('session_id')
+    if not session_id or not user_manager.is_logged_in(session_id):
+        return jsonify({'success': False, 'error': '未登录'}), 401
+    if running:
+        return jsonify({
+            'success': False,
+            'error': '请先停止分析后再检测 MuMu IPC'
+        }), 409
+
+    data = request.get_json(silent=True) or {}
+    install_path = str(data.get('mumu_install_path', '') or '').strip()
+    try:
+        instance_index = int(data.get('mumu_instance_index', 0))
+    except (TypeError, ValueError):
+        instance_index = 0
+    instance_index = max(0, min(99, instance_index))
+    source_value = str(data.get('source_value', '') or '').strip()
+
+    baseline_capture = None
+    baseline_setup_error = None
+    if source_value:
+        try:
+            window_capture = EmulatorCapture(source_value)
+            if not getattr(window_capture, 'window_title', None):
+                raise RuntimeError(
+                    f'未找到匹配“{source_value}”的模拟器窗口，'
+                    '无法比较窗口截图基准')
+
+            def baseline_capture():
+                frame = window_capture.capture()
+                if frame is None:
+                    raise RuntimeError('窗口截图返回空帧')
+                return frame
+        except Exception as exc:
+            baseline_setup_error = str(exc)
+
+    result = check_mumu_ipc(
+        install_path, instance_index,
+        baseline_capture=baseline_capture,
+        ipc_samples=5, baseline_samples=3)
+    if baseline_setup_error and not result.get('baseline_error'):
+        result['baseline_error'] = baseline_setup_error
+    if result.get('success'):
+        logger.info(
+            f"MuMu IPC 检测通过: {result.get('width')}x{result.get('height')}, "
+            f"截图 {result.get('ipc_capture_ms')}ms, "
+            f"窗口基准 {result.get('window_capture_ms')}ms, "
+            f"采集降低 {result.get('capture_reduction_pct')}%")
+    else:
+        logger.warning(f"MuMu IPC 检测未通过: {result.get('error')}")
+    return jsonify(make_json_serializable(result))
+
+
 @app.route('/api/users', methods=['GET', 'POST'])
 def manage_users():
     """用户管理：查询用户列表或添加用户"""
@@ -924,6 +1011,34 @@ def update_config():
     
     try:
         data = request.get_json(silent=True) or {}
+
+        # 只有显式启用/切换 MuMu IPC 时才要求检测通过；失败时不落盘。
+        # 已启用的模式仍可直接保存引擎等其他设置。
+        if _mumu_ipc_validation_needed(data):
+            if running:
+                return jsonify({
+                    'success': False,
+                    'error': '请先停止分析后再启用或切换 MuMu IPC'
+                }), 400
+            candidate_path = str(
+                data.get('mumu_install_path',
+                         analysis_config.get('mumu_install_path', '')) or '').strip()
+            try:
+                candidate_index = int(
+                    data.get('mumu_instance_index',
+                             analysis_config.get('mumu_instance_index', 0)))
+            except (TypeError, ValueError):
+                candidate_index = 0
+            candidate_index = max(0, min(99, candidate_index))
+            preflight = check_mumu_ipc(
+                candidate_path, candidate_index, baseline_capture=None)
+            if not preflight.get('success'):
+                reason = preflight.get('error') or '未知原因'
+                return jsonify({
+                    'success': False,
+                    'error': f'MuMu IPC 检测未通过: {reason}',
+                    'mumu_ipc_check': preflight,
+                }), 400
         
         # 校验、合并并写回配置文件
         updated = apply_config_update(data)
@@ -966,6 +1081,7 @@ def update_config():
 def start_analysis():
     """开始分析"""
     global running, analyzer, capture_thread, analysis_thread, latest_arrow
+    global emulator_capture
     global last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
     global analysis_run_id, analysis_thread_gen, auto_play_expected_fen
     
@@ -985,7 +1101,19 @@ def start_analysis():
         # 新一轮连续视频从零开始累计 auto 执子防抖；独立上传不会改这段状态
         if hasattr(engine, 'reset_side_tracking'):
             engine.reset_side_tracking()
-        
+
+        _release_capture_sources()
+        if (analysis_config.get('source_type') == 'emulator'
+                and analysis_config.get('emulator_control_mode') == CONTROL_MODE_MUMU_IPC):
+            try:
+                emulator_capture = _create_emulator_capture(
+                    analysis_config.get('source_value') or 'MuMu')
+            except Exception as exc:
+                logger.error(f"MuMu IPC 连接失败，未启动分析: {exc}")
+                return jsonify({
+                    'error': f'MuMu IPC 连接失败: {exc}'
+                }), 400
+
         running = True
         analysis_run_id += 1
         analysis_thread_gen += 1
@@ -998,7 +1126,6 @@ def start_analysis():
         last_analyzed_side = None
         auto_play_expected_fen = None
         frame_gate.reset()
-        _release_capture_sources()
         
         # 启动捕获线程
         capture_thread = threading.Thread(target=capture_loop, daemon=True)
@@ -1014,6 +1141,7 @@ def start_analysis():
     except Exception as e:
         logger.error(f"启动分析失败: {e}")
         running = False
+        _release_capture_sources()
         return jsonify({'error': str(e)}), 500
 
 @app.route('/api/stop', methods=['POST'])
@@ -1224,18 +1352,53 @@ def _record_round_timings(timings: dict) -> None:
         logger.info(f"⏱ 分段耗时: {parts}")
 
 
+def _close_capture_object(obj) -> None:
+    close = getattr(obj, 'close', None)
+    if callable(close):
+        try:
+            close()
+        except Exception as e:
+            logger.warning(f"关闭采集对象失败: {e}")
+
+
+def _create_emulator_capture(wanted_name: str):
+    """按当前控制方式创建模拟器采集对象（窗口截图或 MuMu IPC）。"""
+    if analysis_config.get('emulator_control_mode') == CONTROL_MODE_MUMU_IPC:
+        controller = MuMuIpcController(
+            emulator_name=wanted_name,
+            install_path=analysis_config.get('mumu_install_path', ''),
+            instance_index=analysis_config.get('mumu_instance_index', 0))
+        controller.connect()
+        logger.info(
+            f"MuMu IPC 增强控制已连接（{wanted_name}，{controller.width}x{controller.height}）")
+        return controller
+    return EmulatorCapture(wanted_name)
+
+
+def _emulator_capture_matches_config(obj, wanted_name: str) -> bool:
+    if obj is None or getattr(obj, 'emulator_name', None) != wanted_name:
+        return False
+    wanted_mode = (
+        analysis_config.get('emulator_control_mode', 'window')
+        if analysis_config.get('source_type') == 'emulator' else 'window')
+    return getattr(obj, 'control_mode', 'window') == wanted_mode
+
+
 def _release_capture_sources():
     """停止并释放当前输入源对象（切换 RTMP 地址/模拟器窗口/停止分析时用）"""
     global stream_processor, emulator_capture, screen_capture
 
-    if stream_processor is not None:
-        try:
-            stream_processor.stop()
-        except Exception as e:
-            logger.warning(f"停止视频流处理器失败: {e}")
+    old_stream = stream_processor
+    old_emulator = emulator_capture
     stream_processor = None
     emulator_capture = None
     screen_capture = None
+    if old_stream is not None:
+        try:
+            old_stream.stop()
+        except Exception as e:
+            logger.warning(f"停止视频流处理器失败: {e}")
+    _close_capture_object(old_emulator)
 
 
 def _maybe_auto_play(result: dict, frame_origin) -> bool:
@@ -1250,6 +1413,12 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
         return False
     if frame_origin is None:
         logger.warning("自动下棋：当前帧缺少模拟器窗口坐标，跳过点击")
+        return False
+
+    configured_mode = analysis_config.get('emulator_control_mode', 'window')
+    capture_mode = getattr(emulator_capture, 'control_mode', 'window')
+    if capture_mode != configured_mode:
+        logger.warning("自动下棋：采集后端与配置的控制方式不一致，跳过点击")
         return False
 
     arrow = result.get('arrow')
@@ -1281,7 +1450,15 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
         logger.warning("自动下棋：无法计算点击后的局面，跳过本次点击")
         return False
 
-    if not auto_player.play(arrow, frame_origin):
+    player = auto_player
+    if configured_mode == CONTROL_MODE_MUMU_IPC:
+        tap = getattr(emulator_capture, 'tap', None)
+        if not callable(tap):
+            logger.warning("自动下棋：MuMu IPC 尚未连接，跳过本次点击")
+            return False
+        player = auto_player.with_clicker(tap)
+
+    if not player.play(arrow, frame_origin):
         return False
 
     auto_play_expected_fen = expected_fen
@@ -1321,13 +1498,15 @@ def capture_loop():
             
             elif analysis_config['source_type'] == 'emulator':
                 wanted_name = analysis_config['source_value'] or 'MuMu'
-                # 模拟器名称/窗口标题变了就重建截图对象（R08）
+                # 模拟器名称/窗口标题或控制方式变了就重建采集对象（R08）
                 if (emulator_capture is not None
-                        and getattr(emulator_capture, 'emulator_name', None) != wanted_name):
+                        and not _emulator_capture_matches_config(
+                            emulator_capture, wanted_name)):
+                    _close_capture_object(emulator_capture)
                     emulator_capture = None
                 if not emulator_capture:
                     # source_value 既可以是模拟器名称，也可以是完整窗口标题
-                    emulator_capture = EmulatorCapture(wanted_name)
+                    emulator_capture = _create_emulator_capture(wanted_name)
                 
                 frame = emulator_capture.capture()
             

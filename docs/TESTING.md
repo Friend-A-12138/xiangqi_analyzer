@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-01，pytest 收集 **278** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-01，pytest 收集 **296** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,9 +93,9 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**278 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**296 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
-- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 11。
+- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 11；J MuMu IPC 增强控制 18。
 
 ## 4. 测试点矩阵
 
@@ -114,11 +114,12 @@ python tests/test_debug.py --interactive
 | 预览/箭头刷新 | 底图签名不变时箭头变化也推送、旧局面清箭头、箭头重投影、去重不重复推送 | `test_preview_arrow_refresh.py`、`test_dedup_roi_arrow_tracking.py` |
 | 诊断/日志/回放 | 指标计数、诊断 API/页面、稳定通过/去重/实际提交区分、脱敏幂等、回放汇总、实时回放与 Web 计数一致 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py` |
 | 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复 | `test_auto_play.py`、`test_stream_processor` 相关替身 |
+| MuMu IPC 增强控制 | 默认窗口方式、配置校验、DLL/安装目录探测、RGBA/翻转解码、触控按下抬起、检测与百分比、启用前检测、连接失败不回退、启动准备与停止释放、设置页提示和检测按钮 | `test_mumu_ipc.py`（假 DLL/假控制器，无真实 MuMu 依赖） |
 | 可选真实 E2E | 真实检测器 + 桩引擎：旋转图 auto 判黑、朝向、走子方与中文记谱 | `test_auto_side_e2e.py`（资产存在时） |
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **278** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **296** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -131,6 +132,7 @@ python tests/test_debug.py --interactive
 | G | 诊断、指标、日志与离线回放 | 28 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
 | I | 模拟器自动下棋 | 11 |
+| J | MuMu IPC 增强控制 | 18 |
 
 ### A. 配置、用户与设置持久化（36 个）
 
@@ -655,6 +657,33 @@ python tests/test_debug.py --interactive
 | `test_auto_play_waits_for_opponent_after_own_move` | 己方点击后记住预期新局面，检测到该局面时抑制下一次点击；对手走子改变局面后才允许再次点击。 |
 | `test_analysis_loop_triggers_auto_play_after_engine_result` | 用假模拟器帧和假分析器运行真实 analysis_loop，确认引擎完成后触发两次点击并记录预期新局面。 |
 | `test_analysis_loop_skips_engine_for_own_move_and_resumes` | 真实 analysis_loop 连续处理 A、B、C 三个局面：B 为己方点击后的预期局面，在提交引擎前被拦截且不计实际提交引擎；对手走子到 C 后恢复搜索和点击；循环休眠扣除本轮耗时。 |
+
+### J. MuMu IPC 增强控制（18 个）
+
+验证默认窗口方式的兼容性、MuMu IPC 的可用性检测与性能对比、RGBA 画面解码、触控注入、失败不回退鼠标和设置页交互。全部使用假 DLL/假控制器，不依赖真实 MuMu；真实 DLL 的前置验证见交付说明。
+
+#### `tests/test_mumu_ipc.py`（18 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_emulator_control_config_defaults_and_normalization` | 控制方式默认 `window`；路径去除首尾空格、实例编号钳制到 0-99，非法控制方式回退默认。 |
+| `test_find_mumu_ipc_dll_in_supported_layouts` | 在 `shell/sdk` 与 `nx_device/<版本>/shell/sdk` 两种目录布局下定位 DLL，缺失时返回 None。 |
+| `test_resolve_mumu_install_root_explicit_and_auto` | 显式安装目录、`shell` 子目录、可执行文件路径都能归一化到安装根；自动探测可使用注册表候选路径。 |
+| `test_resolve_mumu_install_root_missing_path_reports_reason` | 显式路径不存在、无可探测 MuMu 时抛出带原因的错误。 |
+| `test_mumu_ipc_capture_decodes_rgba_shape_flip_and_origin` | 假 DLL 返回 `(height,width,4)` RGBA 上下颠倒数据，验证解码为 BGR、上下翻转、原点为 (0,0) 与断开清理。 |
+| `test_mumu_ipc_tap_uses_one_finger_and_releases` | 通过单指按下/抬起注入触控，验证 finger_id=1、坐标与短暂停留，然后释放触点。 |
+| `test_mumu_ipc_tap_rejects_invalid_coordinate_and_failed_press` | 坐标越界、按下失败、抬起失败时报错，按下失败不会误发抬起；抬起失败会抛出。 |
+| `test_check_mumu_ipc_success_and_failure` | 检测成功时返回分辨率、触控接口、IPC/窗口采集耗时；路径不存在时返回失败阶段和原因。 |
+| `test_benchmark_capture_reduction_percentage` | 采集耗时对比：40ms→4ms 得 90.0%、10 倍；缺基准时为 None，IPC 更慢时百分比为负。 |
+| `test_create_emulator_backend_uses_configured_mode_and_closes` | 默认模式创建窗口截图后端；`mumu_ipc` 创建/连接 IPC 后端；释放采集源时关闭 IPC 控制器。 |
+| `test_auto_play_uses_mumu_ipc_tap_without_window_origin` | IPC 模式下自动下棋改用控制器的 `tap`，坐标不再加窗口原点，仍保留走子间隔，不调用 pyautogui。 |
+| `test_mumu_ipc_check_endpoint_success_and_failure` | 设置页检测接口返回检测结果/百分比；失败时 `success=false` 并带具体原因。 |
+| `test_mumu_ipc_check_endpoint_requires_login_and_stopped` | 检测接口未登录返回 401；分析运行中返回 409。 |
+| `test_mumu_ipc_config_enable_requires_preflight_and_saves` | 从窗口方式启用 MuMu IPC 前必须通过服务端预检，失败不保存；通过后保存模式与实例参数。 |
+| `test_mumu_ipc_unrelated_config_change_skips_recheck` | 已启用 MuMu IPC 后只改思考时间等无关设置，不重新探测模拟器。 |
+| `test_start_analysis_mumu_ipc_failure_does_not_fall_back` | 启动时 MuMu IPC 连接失败返回 400、`running=false`、不创建鼠标回退后端。 |
+| `test_start_analysis_mumu_ipc_prepares_backend_and_stop_closes` | 启动前准备并连接 IPC 后端；停止时关闭控制器并清空采集对象。 |
+| `test_settings_page_exposes_mumu_ipc_controls_and_tooltip` | 设置页包含控制方式、安装路径、实例编号、检测按钮、圆形提示图标、Bootstrap tooltip、性能口径说明和检测脚本。 |
 
 ## 6. issue #1 修复专项回归映射（R01–R19）
 

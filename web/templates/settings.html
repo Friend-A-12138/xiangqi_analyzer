@@ -74,12 +74,64 @@
                             <div class="form-text">
                                 支持: MuMu, 雷电, BlueStacks, Nox, LDPlayer等；也可直接填写完整窗口标题
                             </div>
+                            <div class="mb-3 mt-3">
+                                <label for="emulator-control-mode" class="form-label">
+                                    模拟器控制方式
+                                    <span class="text-secondary ms-1" tabindex="0" role="img"
+                                          data-bs-toggle="tooltip" data-bs-placement="top"
+                                          aria-label="MuMu IPC 说明"
+                                          title="MuMu IPC 直接读取 MuMu 渲染器画面并在模拟器内注入触摸：截图更快、不占用宿主鼠标。仅支持满足条件的 Windows MuMu，需要外部渲染器组件和正确的实例。启用前必须先检测；检测失败时不会改用鼠标。百分比只代表截图采集阶段，不代表整步或整局提速。">
+                                        <i class="bi bi-exclamation-circle"></i>
+                                    </span>
+                                </label>
+                                <select class="form-select" id="emulator-control-mode">
+                                    <option value="window" {% if config.emulator_control_mode == 'window' %}selected{% endif %}>
+                                        窗口截图 + 系统鼠标（默认，通用）
+                                    </option>
+                                    <option value="mumu_ipc" {% if config.emulator_control_mode == 'mumu_ipc' %}selected{% endif %}>
+                                        MuMu IPC 增强（截图更快、不占用鼠标）
+                                    </option>
+                                </select>
+                                <div class="form-text">
+                                    默认方式通用性最好；MuMu IPC 仅支持符合条件的 MuMu，启用前必须检测。
+                                </div>
+                            </div>
+                            <div id="mumu-ipc-config" class="border rounded p-3 mb-3 bg-light" style="display: none;">
+                                <div class="row g-2">
+                                    <div class="col-md-8">
+                                        <label for="mumu-install-path" class="form-label">
+                                            MuMu 安装路径（可选，留空自动检测）
+                                        </label>
+                                        <input type="text" class="form-control" id="mumu-install-path"
+                                               value="{{ config.mumu_install_path }}"
+                                               placeholder="例如 D:/YXArkNights-12.0">
+                                    </div>
+                                    <div class="col-md-4">
+                                        <label for="mumu-instance-index" class="form-label">实例编号</label>
+                                        <input type="number" class="form-control" id="mumu-instance-index"
+                                               min="0" max="99" value="{{ config.mumu_instance_index }}">
+                                    </div>
+                                </div>
+                                <div class="form-text mt-2">
+                                    要求：64 位 Windows、正在运行的 MuMu 安装目录包含 external_renderer_ipc.dll；
+                                    路径需包含 shell 或 nx_device 目录。通常留空会自动找到正在运行的实例。
+                                    检测只读取画面并检查接口，不会点击游戏；分析运行期间不能检测。
+                                </div>
+                                <div class="d-flex flex-wrap align-items-center gap-2 mt-2">
+                                    <button type="button" class="btn btn-sm btn-outline-primary"
+                                            id="mumu-ipc-check-btn" onclick="checkMumuIpc()">
+                                        <i class="bi bi-check2-circle"></i> 检测 MuMu IPC
+                                    </button>
+                                    <span class="small text-muted" id="mumu-ipc-check-status">尚未检测</span>
+                                </div>
+                                <div id="mumu-ipc-check-result" class="mt-2 small" aria-live="polite"></div>
+                            </div>
                             <div class="form-check mt-2">
                                 <input class="form-check-input" type="checkbox" id="auto-play"
                                        {% if config.auto_play %}checked{% endif %}>
                                 <label class="form-check-label" for="auto-play">分析完成后自动点击走法（自动下棋）</label>
                                 <div class="form-text">
-                                    仅模拟器模式生效：先点击走法起点，再点击目标点；请保持模拟器窗口可见且不要被其他窗口遮挡。己方走子后会等待对手走子再继续。
+                                    仅模拟器模式生效：先点击走法起点，再点击目标点。窗口鼠标方式需要窗口可见且不被遮挡；MuMu IPC 方式通过模拟器内触控完成点击。己方走子后会等待对手走子再继续。
                                 </div>
                             </div>
                         </div>
@@ -317,14 +369,43 @@ const SOURCE_VALUE_FIELDS = {
 // 按输入源保存的帧差阈值（与后端 frame_diff_thresholds 一致）
 const FRAME_DIFF_THRESHOLDS = {{ config.frame_diff_thresholds | tojson }};
 const DEFAULT_FRAME_DIFF_THRESHOLD = {{ config.frame_diff_threshold | tojson }};
+const INITIAL_MUMU_IPC_MODE = {{ 'true' if config.source_type == 'emulator' and config.emulator_control_mode == 'mumu_ipc' else 'false' }};
+let mumuIpcCheckOk = false;
+let mumuIpcCheckContext = '';
 
 // 页面加载完成后初始化
 document.addEventListener('DOMContentLoaded', function() {
     // 显示/隐藏相应的配置区域
     toggleSourceConfig();
+
+    // 已保存的 MuMu IPC 配置允许直接修改无关设置；运行时还会再次自检。
+    // 新切换到 MuMu IPC 时必须先点击“检测 MuMu IPC”。
+    if (INITIAL_MUMU_IPC_MODE) {
+        mumuIpcCheckOk = true;
+        mumuIpcCheckContext = currentMumuIpcContext();
+        document.getElementById('mumu-ipc-check-status').textContent =
+            '已启用（开始分析时会再次自检）';
+    }
     
     // 监听信号源类型变化
-    document.getElementById('source-type').addEventListener('change', toggleSourceConfig);
+    document.getElementById('source-type').addEventListener('change', function() {
+        toggleSourceConfig();
+        markMumuIpcCheckStale('信号源已变化，请重新检测');
+    });
+
+    document.getElementById('emulator-control-mode').addEventListener('change', function() {
+        toggleMumuIpcConfig();
+        markMumuIpcCheckStale('控制方式已变化，请重新检测');
+    });
+
+    ['emulator-name', 'mumu-install-path', 'mumu-instance-index'].forEach(function(id) {
+        const input = document.getElementById(id);
+        if (input) {
+            input.addEventListener('input', function() {
+                markMumuIpcCheckStale('配置已变化，请重新检测');
+            });
+        }
+    });
 
     // 记住各输入源尚未保存的内容，切换后再切回来不会丢失
     Object.keys(SOURCE_VALUE_FIELDS).forEach(function(source) {
@@ -362,6 +443,7 @@ document.addEventListener('DOMContentLoaded', function() {
         if (this.value) {
             document.getElementById('emulator-name').value = this.value;
             SOURCE_VALUES.emulator = this.value;
+            markMumuIpcCheckStale('窗口已变化，请重新检测');
         }
     });
     
@@ -372,6 +454,13 @@ document.addEventListener('DOMContentLoaded', function() {
     // 内网穿透状态
     toggleTunnelConfig();
     loadTunnelStatus();
+
+    // 圆形提示图标：Bootstrap Tooltip 初始化失败时仍保留原生 title 兜底
+    if (window.bootstrap && bootstrap.Tooltip) {
+        document.querySelectorAll('[data-bs-toggle="tooltip"]').forEach(function(element) {
+            new bootstrap.Tooltip(element);
+        });
+    }
 });
 
 // 切换 ngrok / frp 配置区域
@@ -501,6 +590,149 @@ function refreshWindows() {
         });
 }
 
+function currentMumuIpcContext() {
+    const sourceType = document.getElementById('source-type').value;
+    return JSON.stringify({
+        mode: document.getElementById('emulator-control-mode').value,
+        source_type: sourceType,
+        source_value: sourceType === 'emulator'
+            ? document.getElementById('emulator-name').value.trim() : '',
+        install_path: document.getElementById('mumu-install-path').value.trim(),
+        instance_index: parseInt(document.getElementById('mumu-instance-index').value) || 0
+    });
+}
+
+function markMumuIpcCheckStale(message) {
+    mumuIpcCheckOk = false;
+    mumuIpcCheckContext = '';
+    const status = document.getElementById('mumu-ipc-check-status');
+    if (status) {
+        status.textContent = message || '配置已变化，请重新检测';
+    }
+    const result = document.getElementById('mumu-ipc-check-result');
+    if (result) {
+        result.textContent = '';
+        result.className = 'mt-2 small';
+    }
+}
+
+function toggleMumuIpcConfig() {
+    const sourceType = document.getElementById('source-type').value;
+    const mode = document.getElementById('emulator-control-mode').value;
+    const visible = sourceType === 'emulator' && mode === 'mumu_ipc';
+    document.getElementById('mumu-ipc-config').style.display = visible ? 'block' : 'none';
+}
+
+function setMumuIpcButtonBusy(busy) {
+    const button = document.getElementById('mumu-ipc-check-btn');
+    button.disabled = busy;
+    button.innerHTML = busy
+        ? '<span class="spinner-border spinner-border-sm"></span> 检测中...'
+        : '<i class="bi bi-check2-circle"></i> 检测 MuMu IPC';
+}
+
+function showMumuIpcCheckResult(kind, title, lines) {
+    const result = document.getElementById('mumu-ipc-check-result');
+    result.className = 'mt-2 small alert py-2 mb-0 ' +
+        (kind === 'success' ? 'alert-success' : 'alert-danger');
+    result.textContent = '';
+    const heading = document.createElement('div');
+    heading.className = 'fw-semibold';
+    heading.textContent = title;
+    result.appendChild(heading);
+    (lines || []).forEach(function(line) {
+        const row = document.createElement('div');
+        row.textContent = line;
+        result.appendChild(row);
+    });
+}
+
+function checkMumuIpc() {
+    const sourceType = document.getElementById('source-type').value;
+    const mode = document.getElementById('emulator-control-mode').value;
+    if (sourceType !== 'emulator' || mode !== 'mumu_ipc') {
+        alert('请先选择“模拟器”信号源和“MuMu IPC 增强”控制方式。');
+        return;
+    }
+
+    setMumuIpcButtonBusy(true);
+    const status = document.getElementById('mumu-ipc-check-status');
+    status.textContent = '检测中...';
+    fetch('/api/emulator/mumu_ipc/check', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            mumu_install_path: document.getElementById('mumu-install-path').value.trim(),
+            mumu_instance_index: parseInt(document.getElementById('mumu-instance-index').value) || 0,
+            source_value: document.getElementById('emulator-name').value.trim()
+        })
+    })
+    .then(function(response) {
+        return response.json().then(function(data) {
+            return { ok: response.ok, data: data };
+        });
+    })
+    .then(function(result) {
+        setMumuIpcButtonBusy(false);
+        const data = result.data || {};
+        if (!result.ok || data.success !== true) {
+            mumuIpcCheckOk = false;
+            mumuIpcCheckContext = '';
+            status.textContent = '检测未通过';
+            showMumuIpcCheckResult('failure', '检测未通过', [
+                data.error || 'MuMu IPC 检测失败，请查看服务日志。',
+                '请按提示修复后重新点击“检测 MuMu IPC”。'
+            ]);
+            return;
+        }
+
+        // 自动探测到实际安装目录时写回，后续保存/启动使用明确路径。
+        const pathInput = document.getElementById('mumu-install-path');
+        if (!pathInput.value.trim() && data.install_path) {
+            pathInput.value = data.install_path;
+        }
+        mumuIpcCheckOk = true;
+        mumuIpcCheckContext = currentMumuIpcContext();
+        status.textContent = '检测通过';
+
+        const lines = [
+            '画面 ' + data.width + '×' + data.height +
+                '，安装目录 ' + data.install_path,
+            '触控接口已导出（检测不会点击游戏）。'
+        ];
+        const hasComparison = data.window_capture_ms !== null &&
+            data.window_capture_ms !== undefined &&
+            data.ipc_capture_ms !== null && data.ipc_capture_ms !== undefined;
+        if (hasComparison) {
+            const ipc = Number(data.ipc_capture_ms).toFixed(2);
+            const windowMs = Number(data.window_capture_ms).toFixed(2);
+            const pct = Number(data.capture_reduction_pct);
+            const speedup = Number(data.capture_speedup);
+            if (pct >= 0) {
+                lines.push('截图采集中位耗时：窗口基准 ' + windowMs + 'ms → MuMu IPC ' +
+                    ipc + 'ms，预计降低约 ' + pct.toFixed(1) + '%（约 ' +
+                    speedup.toFixed(1) + ' 倍）。');
+            } else {
+                lines.push('截图采集中位耗时：窗口基准 ' + windowMs + 'ms → MuMu IPC ' +
+                    ipc + 'ms，未观察到采集耗时降低。');
+            }
+        } else {
+            lines.push('MuMu IPC 截图中位耗时约 ' +
+                Number(data.ipc_capture_ms).toFixed(2) +
+                'ms；未取得窗口截图基准，无法计算提升百分比。');
+        }
+        lines.push('注意：该百分比只代表截图采集阶段，不代表整步或整局提速；引擎搜索与稳定帧等待仍然存在。');
+        showMumuIpcCheckResult('success', '检测通过，可以使用 MuMu IPC', lines);
+    })
+    .catch(function(error) {
+        setMumuIpcButtonBusy(false);
+        mumuIpcCheckOk = false;
+        mumuIpcCheckContext = '';
+        status.textContent = '检测失败';
+        showMumuIpcCheckResult('failure', '检测请求失败', [error.message]);
+    });
+}
+
 // 显示/隐藏信号源配置
 function toggleSourceConfig() {
     const sourceType = document.getElementById('source-type').value;
@@ -533,6 +765,7 @@ function toggleSourceConfig() {
     } else if (sourceType === 'screen') {
         document.getElementById('screen-config').style.display = 'block';
     }
+    toggleMumuIpcConfig();
 }
 
 // 保存设置
@@ -558,6 +791,14 @@ function saveSettings(event) {
     // 表单只修改当前输入源的阈值，一并提交其他输入源已保存的值
     const thresholds = Object.assign({}, FRAME_DIFF_THRESHOLDS);
     thresholds[sourceType] = parseFloat(document.getElementById('frame-diff-threshold').value) || 0;
+
+    const emulatorControlMode = document.getElementById('emulator-control-mode').value;
+    if (sourceType === 'emulator' && emulatorControlMode === 'mumu_ipc') {
+        if (!mumuIpcCheckOk || mumuIpcCheckContext !== currentMumuIpcContext()) {
+            alert('请先点击“检测 MuMu IPC”，确认检测通过后再保存。');
+            return;
+        }
+    }
     
     const config = {
         engine_path: document.getElementById('engine-path').value,
@@ -567,6 +808,9 @@ function saveSettings(event) {
         source_value: sourceValue,
         source_values: sourceValues,
         auto_play: document.getElementById('auto-play').checked,
+        emulator_control_mode: emulatorControlMode,
+        mumu_install_path: document.getElementById('mumu-install-path').value.trim(),
+        mumu_instance_index: parseInt(document.getElementById('mumu-instance-index').value) || 0,
         player_side: document.getElementById('player-side').value,
         think_time: parseInt(document.getElementById('think-time').value),
         analysis_interval: parseInt(document.getElementById('analysis-interval').value),

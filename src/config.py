@@ -88,6 +88,12 @@ DEFAULT_CONFIG = {
     'allow_mock_detector': False,
     # 仅模拟器输入：引擎分析完成后自动点击走法起点/终点（默认关闭）
     'auto_play': False,
+    # 仅模拟器输入的控制方式：window=窗口截图+pyautogui（默认、通用）；
+    # mumu_ipc=MuMu 外部渲染器增强（仅 MuMu，需先检测通过）
+    'emulator_control_mode': 'window',
+    # MuMu 安装根目录（留空自动探测正在运行的 MuMu）；实例编号默认主实例 0
+    'mumu_install_path': '',
+    'mumu_instance_index': 0,
     'think_time': 2000,
     'analysis_interval': 3,
     'frame_diff_threshold': 3.0,
@@ -116,6 +122,10 @@ DEFAULT_CONFIG = {
 # 支持的信号源类型与内网穿透类型
 SOURCE_TYPES = ('file', 'stream', 'emulator', 'screen')
 TUNNEL_TYPES = ('ngrok', 'frp')
+
+# 模拟器控制方式：窗口鼠标为默认通用方式，MuMu IPC 为可选增强方式
+EMULATOR_CONTROL_MODES = ('window', 'mumu_ipc')
+MUMU_INSTANCE_RANGE = (0, 99)
 
 # 我方执子：red 红方走子 / black 黑方走子 / auto 自动判断
 PLAYER_SIDES = ('red', 'black', 'auto')
@@ -261,7 +271,8 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     _merge(result, config if isinstance(config, dict) else {})
 
     # 路径统一为字符串
-    for key in ('engine_path', 'pose_model_path', 'classifier_model_path', 'source_value'):
+    for key in ('engine_path', 'pose_model_path', 'classifier_model_path',
+                'source_value', 'mumu_install_path'):
         value = result.get(key)
         result[key] = '' if value is None else str(value).strip()
 
@@ -283,6 +294,15 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     if result['tunnel_type'] not in TUNNEL_TYPES:
         logger.warning(f"不支持的内网穿透类型: {result['tunnel_type']}，回退为 ngrok")
         result['tunnel_type'] = 'ngrok'
+
+    # 模拟器控制方式；未知值或大小写不匹配时回退到默认窗口方式
+    if result.get('emulator_control_mode') not in EMULATOR_CONTROL_MODES:
+        logger.warning(
+            f"不支持的模拟器控制方式: {result.get('emulator_control_mode')}，"
+            "回退为 window")
+        result['emulator_control_mode'] = 'window'
+    result['mumu_instance_index'] = _clamp_int(
+        result.get('mumu_instance_index'), MUMU_INSTANCE_RANGE, 0)
 
     # 我方执子
     if result['player_side'] not in PLAYER_SIDES:
