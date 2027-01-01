@@ -38,6 +38,9 @@
 (function() {
     var enabled = false;
     var lastKey = null;
+    var wakeLock = null;
+    var wakeLockPending = false;
+    var wakeSession = 0;
     var btn = document.getElementById('voice-toggle');
     var statusEl = document.getElementById('voice-status');
     var moveEl = document.getElementById('voice-move');
@@ -75,11 +78,15 @@
     }
 
     function setEnabled(on) {
+        // 每次开关都进入新的 Wake Lock 会话；迟到的旧申请一律释放
+        wakeSession += 1;
         enabled = on;
         if (on) {
             btn.innerHTML = '<i class="bi bi-stop-fill"></i> 停止语音播报';
             btn.className = 'btn btn-danger btn-lg px-4';
         } else {
+            wakeLockPending = false;
+            releaseWakeLock();
             btn.innerHTML = '<i class="bi bi-volume-up-fill"></i> 开启语音播报';
             btn.className = 'btn btn-primary btn-lg px-4';
         }
@@ -131,15 +138,58 @@
     });
 
     // 屏幕常亮（浏览器支持且页面为安全上下文时生效；否则忽略）
-    var wakeLock = null;
-    function requestWakeLock() {
+    function releaseLockObject(lock) {
+        if (!lock || typeof lock.release !== 'function') return;
         try {
-            if (navigator.wakeLock && document.visibilityState === 'visible') {
-                navigator.wakeLock.request('screen').then(function(lock) {
-                    wakeLock = lock;
-                }).catch(function() {});
+            var result = lock.release();
+            if (result && typeof result.catch === 'function') {
+                result.catch(function() {});
             }
         } catch (e) {}
+    }
+
+    function releaseWakeLock() {
+        var lock = wakeLock;
+        wakeLock = null;
+        releaseLockObject(lock);
+    }
+
+    function requestWakeLock() {
+        if (!enabled || !navigator.wakeLock
+                || document.visibilityState !== 'visible') {
+            return;
+        }
+        // 已持锁或已有申请在途时不重复申请，避免重新开启留下多个锁
+        if (wakeLock || wakeLockPending) return;
+        var session = wakeSession;
+        wakeLockPending = true;
+        try {
+            navigator.wakeLock.request('screen').then(function(lock) {
+                if (!enabled || session !== wakeSession) {
+                    releaseLockObject(lock);
+                    return;
+                }
+                if (wakeLock) {
+                    releaseLockObject(lock);
+                    return;
+                }
+                wakeLock = lock;
+                if (lock && typeof lock.addEventListener === 'function') {
+                    lock.addEventListener('release', function() {
+                        if (wakeLock === lock) wakeLock = null;
+                    });
+                }
+            }).catch(function() {}).then(function() {
+                // 只清理当前会话的 pending；旧会话不能误清新的在途申请
+                if (session === wakeSession) {
+                    wakeLockPending = false;
+                }
+            });
+        } catch (e) {
+            if (session === wakeSession) {
+                wakeLockPending = false;
+            }
+        }
     }
     document.addEventListener('visibilitychange', function() {
         if (!document.hidden && enabled) requestWakeLock();
