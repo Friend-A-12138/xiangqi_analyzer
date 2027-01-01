@@ -8,6 +8,7 @@ import numpy as np
 import subprocess
 import os
 import re
+import threading
 import sys
 from pathlib import Path
 from typing import Tuple, List, Optional, Dict
@@ -130,6 +131,9 @@ class PikafishEngine:
 
         self.timeout = timeout
         self.uci_options = dict(uci_options or {})
+        # 同一引擎进程的 UCI 交互必须串行：实时搜索、上传搜索和 quit
+        # 不能交叉写 position/go 或争抢同一份 stdout。
+        self._request_lock = threading.RLock()
         self.process = None
         self.crash_count = 0  # 新增：追踪连续崩溃次数
         self._start_engine()
@@ -246,6 +250,10 @@ class PikafishEngine:
         """
         获取最佳走法，增加健壮性处理
 
+        从 isready、position、go 到读完 bestmove 的整次 UCI 交互在
+        同一进程锁内完成。实时分析与上传并发时，后一请求必须等待
+        前一请求结束，避免指令和响应交错导致结果互换。
+
         Args:
             fen: FEN格式棋盘字符串（不含轮到哪方，需要手动添加）
             think_time: 思考时间（毫秒）
@@ -257,6 +265,15 @@ class PikafishEngine:
         Returns:
             dict: 包含best_move, score, pv等信息
         """
+        with self._request_lock:
+            return self._get_best_move_locked(
+                fen, think_time=think_time, depth=depth,
+                side_to_move=side_to_move,
+                progress_callback=progress_callback)
+
+    def _get_best_move_locked(self, fen: str, think_time: int = 8000,
+                              depth: int = None, side_to_move: str = None,
+                              progress_callback=None) -> dict:
         try:
             # 调用前确保引擎存活
             self._ensure_engine_alive()
@@ -403,15 +420,16 @@ class PikafishEngine:
         return 'b' if red_at_top else 'w'
 
     def quit(self):
-        """安全关闭引擎"""
-        if self.process and self.process.poll() is None:
-            try:
-                self._send_command("quit")
-                self.process.wait(timeout=2)
-            except:
-                self.process.kill()
-            finally:
-                self.process = None
+        """安全关闭引擎（等待进行中的 UCI 请求结束）"""
+        with self._request_lock:
+            if self.process and self.process.poll() is None:
+                try:
+                    self._send_command("quit")
+                    self.process.wait(timeout=2)
+                except:
+                    self.process.kill()
+                finally:
+                    self.process = None
 
 
 class ChessboardDetector:
@@ -730,13 +748,18 @@ class XiangqiAnalyzer:
         
         # 初始化引擎（延迟初始化，需要时再启动）
         self.engine = None
+        # 两个请求同时首次触发分析时，只允许创建一个引擎进程
+        self._engine_start_lock = threading.Lock()
         
         logger.info("✅ 象棋分析器初始化完成")
     
     def _ensure_engine_started(self):
-        """确保引擎已启动"""
+        """确保引擎已启动（并发首次请求只启动一个进程）"""
         if self.engine is None:
-            self.engine = PikafishEngine(self.engine_path, uci_options=self.uci_options)
+            with self._engine_start_lock:
+                if self.engine is None:
+                    self.engine = PikafishEngine(
+                        self.engine_path, uci_options=self.uci_options)
 
     def warmup(self) -> Dict:
         """启动预热：对检测模型做一次 dummy 推理（失败只记录日志，不抛出）"""
