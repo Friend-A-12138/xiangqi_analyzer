@@ -1,4 +1,5 @@
 """自动下棋：走法后局面计算、屏幕坐标换算、窗口原点与题目/回合同步"""
+import logging
 import sys
 import types
 
@@ -141,6 +142,36 @@ def test_auto_player_click_failure_is_reported_without_raising():
     player = EmulatorAutoPlayer(clicker=bad_click, sleeper=lambda _: None)
     assert player.play(_arrow((1, 2), (3, 4)), (10, 20)) is False
     assert calls == [(11, 22)]
+
+
+def test_auto_player_disables_and_restores_pyautogui_pause(monkeypatch):
+    """点击期间临时关闭 pyautogui 的全局 PAUSE，成功或失败后都恢复"""
+    fake_pyautogui = types.SimpleNamespace(PAUSE=0.1)
+    pauses = []
+    clicks = []
+
+    def click_ok(x, y):
+        pauses.append(fake_pyautogui.PAUSE)
+        clicks.append((x, y))
+
+    fake_pyautogui.click = click_ok
+    monkeypatch.setitem(sys.modules, 'pyautogui', fake_pyautogui)
+    player = EmulatorAutoPlayer(click_delay=0, sleeper=lambda _: None)
+    arrow = _arrow((1, 2), (3, 4))
+
+    assert player.play(arrow, (10, 20)) is True
+    assert pauses == [0, 0]
+    assert clicks == [(11, 22), (13, 24)]
+    assert fake_pyautogui.PAUSE == 0.1
+
+    def click_failed(x, y):
+        pauses.append(fake_pyautogui.PAUSE)
+        raise RuntimeError('mouse blocked')
+
+    fake_pyautogui.click = click_failed
+    assert player.play(arrow, (10, 20)) is False
+    assert pauses[-1] == 0
+    assert fake_pyautogui.PAUSE == 0.1
 
 
 def test_window_rect_and_capture_origin_from_pyautogui(monkeypatch):
@@ -318,3 +349,106 @@ def test_analysis_loop_triggers_auto_play_after_engine_result(
     assert analyzer.search_calls == 1
     assert clicks == [(110, 220), (130, 240)]
     assert webapp.auto_play_expected_fen == board_to_fen(board_after_move(board, 'h2e2'))
+
+
+def test_analysis_loop_skips_engine_for_own_move_and_resumes(
+        tmp_path, monkeypatch, caplog):
+    """己方点击后的预期局面跳过引擎；对手走子后恢复搜索和自动点击"""
+    caplog.set_level(logging.INFO)
+    _setup_web(tmp_path)
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+    emulator = _FakeEmulator(frame, (100, 200))
+    monkeypatch.setattr(webapp, 'emulator_capture', emulator)
+
+    board_a = _expand(FEN_START)
+    board_b = board_after_move(board_a, 'h2e2')
+    board_c = board_after_move(board_b, 'h9g7')
+    boards = [board_a, board_b, board_c]
+
+    class _Analyzer:
+        def __init__(self):
+            self.prepare_calls = 0
+            self.search_calls = 0
+
+        def prepare_analysis(self, image):
+            board = [row[:] for row in boards[self.prepare_calls]]
+            self.prepare_calls += 1
+            return {
+                'fen': board_to_fen(board),
+                'board': board,
+                'player_side': 'red',
+                'player_side_mode': 'red',
+                'confidence': 0.9,
+                'occluded_count': 0,
+                'detect_time': 0.01,
+                'keypoints': None,
+                'timings': {'detect': 0.01, 'recognize': 0.01},
+            }
+
+        def finish_analysis(self, prepared, think_time=2000, progress_callback=None):
+            self.search_calls += 1
+            fen = prepared['fen']
+            if fen == board_to_fen(board_a):
+                move, from_xy, to_xy = 'h2e2', (10, 20), (30, 40)
+            elif fen == board_to_fen(board_c):
+                move, from_xy, to_xy = 'a3a4', (5, 6), (7, 8)
+            else:
+                raise AssertionError('己方点击后的确认性局面不应再提交引擎')
+            result = dict(prepared)
+            result.update({
+                'best_move': move,
+                'best_move_cn': '测试走法',
+                'score': 0.42,
+                'arrow': _arrow(from_xy, to_xy, move),
+                'timings': {'detect': 0.01, 'recognize': 0.01, 'engine': 0.05},
+            })
+            return result
+
+    analyzer = _Analyzer()
+    clicks = []
+    monkeypatch.setattr(webapp, 'analyzer', analyzer)
+    monkeypatch.setattr(webapp, 'auto_player',
+                        EmulatorAutoPlayer(click_delay=0,
+                                           clicker=lambda x, y: clicks.append((x, y)),
+                                           sleeper=lambda _: None))
+    monkeypatch.setattr(webapp, 'auto_play_expected_fen', None)
+    monkeypatch.setattr(webapp.socketio, 'emit', lambda *args, **kwargs: None)
+    webapp.latest_arrow = None
+    webapp.latest_result = None
+    webapp.last_board_roi = None
+    webapp.last_analyzed_signature = None
+    webapp.last_analyzed_fen = None
+    webapp.last_analyzed_side = None
+    webapp.frame_gate.reset()
+    webapp.running = True
+    webapp.metrics.reset()
+    sleeps = []
+
+    def stop_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 3:
+            raise _StopLoop()
+
+    monkeypatch.setattr(webapp.time, 'sleep', stop_sleep)
+    try:
+        webapp.analysis_loop()
+    except _StopLoop:
+        pass
+    finally:
+        webapp.running = False
+        webapp.analyzer = None
+
+    # 局面 A 搜索并点击 -> B 仅识别并跳过引擎 -> C 重新搜索并点击
+    assert analyzer.prepare_calls == 3
+    assert analyzer.search_calls == 2
+    assert clicks == [(110, 220), (130, 240), (105, 206), (107, 208)]
+    counters = webapp.metrics.snapshot()['counters']
+    assert counters['gate_passed'] == 3
+    assert counters['engine_submitted'] == 2
+    assert counters['auto_own_move_skipped'] == 1
+    assert counters.get('fen_dedup_skipped', 0) == 0
+    assert '己方走子已生效，跳过引擎搜索，等待对手走子' in caplog.text
+
+    # 循环休眠按“固定开始节拍”扣除本轮处理耗时，而不是固定再睡满 1 秒
+    assert len(sleeps) >= 3
+    assert all(0.0 <= seconds < 1.0 for seconds in sleeps[:3])

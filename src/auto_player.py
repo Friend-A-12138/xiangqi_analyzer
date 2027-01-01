@@ -123,7 +123,14 @@ class EmulatorAutoPlayer:
             self._clicker(x, y)
             return
         import pyautogui  # 延迟导入：无 GUI/无 pyautogui 的环境仍可导入分析器
-        pyautogui.click(x, y)
+        # pyautogui 默认在每次内部动作后暂停（PAUSE=0.1s），两次点击会额外
+        # 增加约 0.2s。仅在本对象点击期间临时置零，并始终恢复现场。
+        previous_pause = pyautogui.PAUSE
+        pyautogui.PAUSE = 0
+        try:
+            pyautogui.click(x, y)
+        finally:
+            pyautogui.PAUSE = previous_pause
 
     def play(self, arrow, origin: Sequence[float]) -> bool:
         """点击推荐走法的起点和终点；成功返回 True"""

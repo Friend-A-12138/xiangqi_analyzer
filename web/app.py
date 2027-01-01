@@ -667,6 +667,8 @@ def _diagnostics_snapshot() -> dict:
         'fen_dedup_skipped': counters.get('fen_dedup_skipped', 0),
         # 稳定通过（含去重）之外单独统计真正提交引擎的次数（R18）
         'engine_submitted': counters.get('engine_submitted', 0),
+        # 自动下棋：己方走子后的预期局面已由闸门确认，提前跳过引擎的次数
+        'auto_own_move_skipped': counters.get('auto_own_move_skipped', 0),
         'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
         'stable_frame_count': analysis_config.get('stable_frame_count', 3),
         'min_confidence': analysis_config.get('min_confidence', 0.5),
@@ -1463,13 +1465,18 @@ def analysis_loop():
                         timings['detect'] = float(inner.get('detect', 0.0))
                         timings['recognize'] = float(inner.get('recognize', 0.0))
 
+                        auto_expected_fen = None
+                        if (analysis_config.get('auto_play', False)
+                                and analysis_config.get('source_type') == 'emulator'):
+                            auto_expected_fen = auto_play_expected_fen
                         decision = evaluate_prepared(
                             prepared, gate=frame_gate,
                             last_fen=last_analyzed_fen,
                             last_side=last_analyzed_side,
                             min_confidence=analysis_config.get('min_confidence', 0.5),
                             metrics=metrics,
-                            can_submit=lambda: run_id == analysis_run_id and running)
+                            can_submit=lambda: run_id == analysis_run_id and running,
+                            auto_expected_fen=auto_expected_fen)
                         action = decision.action
 
                         if action in ('rejected_occluded', 'rejected_confidence'):
@@ -1503,6 +1510,16 @@ def analysis_loop():
                                         latest_result['arrow'] = new_arrow
                                 logger.info(
                                     f"FEN 未变化，跳过重复引擎提交（{decision.fen}）")
+                            elif action == 'auto_own_move':
+                                # 己方点击后的预期局面已经过稳定帧闸门确认，
+                                # 此时轮到对手走子：更新去重键但不提交引擎。
+                                last_board_roi, last_analyzed_signature = (
+                                    board_tracking_from_prepared(frame, prepared))
+                                last_analyzed_fen = decision.fen
+                                last_analyzed_side = decision.side
+                                latest_arrow = None
+                                logger.info(
+                                    "自动下棋：己方走子已生效，跳过引擎搜索，等待对手走子")
                             elif action == 'submit':
                                 # 有效稳定棋盘先更新 ROI/签名，不等待引擎结果
                                 last_board_roi, last_analyzed_signature = (
@@ -1548,8 +1565,9 @@ def analysis_loop():
             timings['total'] = time.perf_counter() - round_start
             _record_round_timings(timings)
             
-            # 等待下一个分析周期
-            time.sleep(analysis_config['analysis_interval'])
+            # 按固定开始节拍等待，扣除本轮处理耗时，避免实际周期被处理时间拉长
+            elapsed = time.perf_counter() - round_start
+            time.sleep(max(0.0, float(analysis_config['analysis_interval']) - elapsed))
             
         except Exception as e:
             logger.error(f"分析循环出错: {e}")

@@ -56,7 +56,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | **276 passed** |
+| `python -m pytest` | **278 passed** |
 | `python test_system.py` | **8/8** |
 | GPU provider 实测 | 会话 provider 为 `['CUDAExecutionProvider','CPUExecutionProvider']` |
 | GPU 加速 | CPU 0.216s → GPU 0.028s（约 7.8×），首次推理 11.9s |

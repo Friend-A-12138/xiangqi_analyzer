@@ -30,6 +30,7 @@ class PreparedDecision:
         本帧拒识并清空闸门；
         waiting：已计入本轮连续帧，等待更多一致帧；
         dedup：通过闸门但同 FEN 同执子已分析，跳过引擎；
+        auto_own_move：自动下棋己方点击后预期出现的局面，通过闸门但不提交引擎；
         submit：通过闸门且需要提交引擎；
         stale：实时轮次已变化，不更新闸门也不提交。
     """
@@ -69,12 +70,16 @@ def board_tracking_from_prepared(frame, prepared):
 
 def evaluate_prepared(prepared, *, gate, last_fen, last_side,
                       min_confidence: float, metrics,
-                      can_submit: Optional[Callable[[], bool]] = None) -> PreparedDecision:
+                      can_submit: Optional[Callable[[], bool]] = None,
+                      auto_expected_fen: Optional[str] = None) -> PreparedDecision:
     """对已检测结果执行质量、FEN、稳定帧闸门与去重判定
 
     与原有实时循环保持相同的计数顺序与语义：
     gate_checked 在质量校验前计数；拒识会 reset 闸门；通过闸门后先判断
     FEN + 实际执子是否已成功分析过，再决定 dedup / submit。
+
+    auto_expected_fen 用于自动下棋：己方点击后出现的预期局面已由闸门确认，
+    但当前轮到对手走子，直接返回 auto_own_move，不占用引擎搜索时间。
     """
     metrics.count('gate_checked')
     quality_ok, reason = evaluate_frame_quality(
@@ -112,6 +117,12 @@ def evaluate_prepared(prepared, *, gate, last_fen, last_side,
         metrics.count('gate_passed')
         metrics.count('fen_dedup_skipped')
         return PreparedDecision(action='dedup', fen=fen, side=side, streak=streak)
+
+    if auto_expected_fen is not None and fen == auto_expected_fen:
+        metrics.count('gate_passed')
+        metrics.count('auto_own_move_skipped')
+        return PreparedDecision(action='auto_own_move', fen=fen, side=side,
+                                streak=streak)
 
     metrics.count('gate_passed')
     metrics.count('engine_submitted')
