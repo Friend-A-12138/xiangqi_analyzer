@@ -957,6 +957,10 @@ def start_analysis():
         engine, error = get_analyzer()
         if error:
             return jsonify({'error': error}), 400
+
+        # 新一轮连续视频从零开始累计 auto 执子防抖；独立上传不会改这段状态
+        if hasattr(engine, 'reset_side_tracking'):
+            engine.reset_side_tracking()
         
         running = True
         analysis_run_id += 1

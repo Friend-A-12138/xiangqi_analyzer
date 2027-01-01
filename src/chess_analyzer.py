@@ -769,13 +769,17 @@ class XiangqiAnalyzer:
             logger.warning(f"模型预热失败（不影响正常运行）: {e}")
             return {'ok': False, 'error': str(e)}
     
-    def prepare_analysis(self, image: np.ndarray) -> Optional[Dict]:
+    def prepare_analysis(self, image: np.ndarray,
+                         use_side_history: bool = True) -> Optional[Dict]:
         """检测棋盘并准备好 FEN/朝向/置信度等（不调用引擎）
 
         供实时循环在“稳定帧闸门”之前使用；单图/批量路径用 analyze_image。
 
         Args:
             image: 输入图像
+            use_side_history: 是否使用连续帧的 auto 执子防抖状态。
+                实时循环为 True；独立上传/批量/回放为 False，按本图判断且
+                不污染正在运行的实时视频状态。
 
         Returns:
             dict: 检测结果（含 fen/board/view/confidence/keypoints 等）；失败返回 None
@@ -813,7 +817,8 @@ class XiangqiAnalyzer:
             fen = self._board_to_fen(board)
 
             # 显式 red/black 直接使用；auto 按原图几何推断（带连续帧迟滞）
-            effective_side = self._resolve_player_side(detect_result, board)
+            effective_side = self._resolve_player_side(
+                detect_result, board, use_side_history=use_side_history)
             board_view = build_board_view(board, effective_side)
 
             return {
@@ -872,8 +877,18 @@ class XiangqiAnalyzer:
             logger.info(f"🤖 引擎分析中（{think_time}ms）...")
 
             t_engine = time.perf_counter()
+            # 搜索必须使用本请求 prepared 时的执子，而不是稍后可能被
+            # 其他请求改写的共享 _effective_side（R09）。
+            request_side = prepared.get('player_side')
+            if request_side not in ('red', 'black'):
+                request_side = None
+            if request_side is not None:
+                engine_side = 'w' if request_side == 'red' else 'b'
+            else:
+                engine_side = self._side_to_move()
+
             engine_kwargs = {'think_time': think_time,
-                             'side_to_move': self._side_to_move()}
+                             'side_to_move': engine_side}
             if progress_callback is not None:
                 engine_kwargs['progress_callback'] = progress_callback
             analysis = self.engine.get_best_move(fen, **engine_kwargs)
@@ -888,7 +903,7 @@ class XiangqiAnalyzer:
             best_move = analysis['best_move']
             notation = None
             if best_move:
-                side = {'w': 'red', 'b': 'black'}.get(self._side_to_move())
+                side = request_side or {'w': 'red', 'b': 'black'}.get(engine_side)
                 notation = move_to_chinese(board, best_move, side=side)
                 if notation['ok']:
                     logger.info(f"📖 中文记谱: {notation['text']}")
@@ -899,6 +914,8 @@ class XiangqiAnalyzer:
             arrow = self._build_arrow(best_move, prepared, board)
 
             final_result = dict(prepared)
+            if request_side is not None:
+                final_result['player_side'] = request_side
             timings = dict(prepared.get('timings') or {})
             timings['engine'] = engine_elapsed
             final_result.update({
@@ -931,7 +948,7 @@ class XiangqiAnalyzer:
         Returns:
             分析结果字典
         """
-        prepared = self.prepare_analysis(image)
+        prepared = self.prepare_analysis(image, use_side_history=False)
         if prepared is None:
             return None
         return self.finish_analysis(prepared, think_time=think_time,
@@ -1001,16 +1018,20 @@ class XiangqiAnalyzer:
             logger.warning(f"箭头坐标计算失败: {e}")
             return None
 
-    def _resolve_player_side(self, detect_result: Dict, board: List[List[str]]) -> str:
+    def _resolve_player_side(self, detect_result: Dict, board: List[List[str]],
+                             use_side_history: bool = True) -> str:
         """解析本帧实际生效的执子
 
         - 显式 red/black：直接返回，不做推断
         - auto：用原图几何（红帅/黑将投影回原图后的 y）判断用户方；
           首帧有效推断立即生效，之后需连续 AUTO_WINDOW 帧一致才切换
+        - use_side_history=False（独立上传/回放）：每张图按本图推断，
+          不读取也不写入连续视频的防抖状态
 
         Args:
             detect_result: 检测结果（含 keypoints / board_corners）
             board: FEN 顺序的棋盘（红方在下）
+            use_side_history: 是否使用连续视频的执子防抖状态
 
         Returns:
             str: 'red' 或 'black'
@@ -1019,12 +1040,22 @@ class XiangqiAnalyzer:
             self._effective_side = self.player_side
             return self.player_side
 
+        inferred = infer_user_side_from_geometry(
+            board, detect_result.get('keypoints'), detect_result.get('board_corners'))
+
+        if not use_side_history:
+            if inferred is None:
+                logger.warning("独立图片自动判断失败：无法定位红帅/黑将，暂按执红处理")
+                return 'red'
+            side_cn = '红' if inferred == 'red' else '黑'
+            where = '上方' if inferred == 'black' else '下方'
+            logger.info(f"独立图片自动判断为执{side_cn}（原始红帅在{where}）")
+            return inferred
+
         if self._side_stabilizer is None:
             self._side_stabilizer = SideStabilizer(AUTO_WINDOW)
 
         previous = self._effective_side
-        inferred = infer_user_side_from_geometry(
-            board, detect_result.get('keypoints'), detect_result.get('board_corners'))
         effective = self._side_stabilizer.update(inferred)
 
         if inferred is not None:
@@ -1048,6 +1079,14 @@ class XiangqiAnalyzer:
 
         self._effective_side = effective
         return effective
+
+    def reset_side_tracking(self) -> None:
+        """开始新一轮连续视频前清空上一轮的执子防抖历史"""
+        if self.player_side == 'auto':
+            self._effective_side = None
+            self._side_stabilizer = SideStabilizer(AUTO_WINDOW)
+        else:
+            self._effective_side = self.player_side
 
     def _side_to_move(self) -> Optional[str]:
         """根据实际生效的我方执子返回 FEN 中的走子方
