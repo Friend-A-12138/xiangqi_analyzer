@@ -83,21 +83,7 @@ xiangqi_analyzer/
 
 ## 🧪 测试结构
 
-```text
-tests/
-├── conftest.py              # 路径初始化、临时配置 fixture
-├── test_config.py           # 配置默认值/校验/保存/CLI 合并/UCI/ONNX provider
-├── test_users.py            # 用户哈希、持久化、上限、删除
-├── test_analyzer_utils.py   # 序列化、FEN 朝向、遮挡处理、走子方
-├── test_board_view.py       # 显示朝向与坐标自洽
-├── test_board_render.py     # 箭头几何、尺寸比例、绘制
-├── test_xiangqi_notation.py # 中文记谱（含同列 3/4/5 子）
-├── test_engine.py           # UCI 交互与 setoption（假进程）
-├── test_onnx_runtime.py     # provider 选择/回退/注入/预加载
-├── test_frame_diff.py       # 帧签名与阈值
-├── test_side_inference.py   # auto 执子几何推断与迟滞
-├── test_auto_side_e2e.py    # 上传接口端到端（旋转图 auto → 执黑）
-├── test_web_api.py          # 登录、上传、批量、配置、用户、页面钩子
-├── test_pikafish.py         # 脚本式引擎检查工具
-└── test_debug.py            # 脚本式调试工具
-```
+- `tests/`：pytest 套件（当前收集 267 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端 8 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
+- `test_system.py`：独立系统冒烟（模块、目录/文件、类与路由、依赖版本，共 8 项）。
+- `tests/test_debug.py`、`tests/test_pikafish.py`：脚本式调试/真实引擎检查，默认被 `pytest.ini` 排除，需手动运行。
+- 完整测试策略、测试方案、测试点、8 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。

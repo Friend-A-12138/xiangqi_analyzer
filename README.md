@@ -408,7 +408,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，209 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，267 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -418,6 +418,8 @@ python tests/test_pikafish.py /path/to/pikafish
 python tests/test_debug.py
 python tests/test_debug.py --interactive
 ```
+
+完整测试策略、测试方案、测试点、分类与逐项用例用途见 [docs/TESTING.md](docs/TESTING.md)。
 
 日志：`logs/xiangqi_analyzer.log`。
 

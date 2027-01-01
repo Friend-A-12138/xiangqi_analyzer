@@ -84,12 +84,14 @@ Windows 也可以双击 `start.bat`，Linux/macOS 用 `./start.sh`。
 # 系统完整性
 python test_system.py
 
-# 单元测试（209 个）
+# 单元测试（267 个）
 python -m pytest
 
 # 引擎自检
 python tests/test_pikafish.py Pikafish/src/pikafish.exe
 ```
+
+完整测试策略、分类与逐项用例用途见 [TESTING.md](TESTING.md)。
 
 GPU 环境额外验证：
 
