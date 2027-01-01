@@ -1446,6 +1446,11 @@ def analysis_loop():
                                         # 只推送文本信息，图像单独走 /api/result
                                         socketio.emit('analysis_result', serialize_result(result))
                                         timings['render'] = time.perf_counter() - t_render
+                    else:
+                        # 检测明确失败（prepare_analysis 返回 None）：本帧不属于
+                        # 连续稳定序列，必须清空此前累计的一致帧计数（R11）。
+                        frame_gate.reset()
+                        logger.info("检测失败，稳定帧计数已重置")
 
             timings['total'] = time.perf_counter() - round_start
             _record_round_timings(timings)
