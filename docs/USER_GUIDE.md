@@ -48,6 +48,8 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `tunnel_type` | ngrok | `ngrok` / `frp` |
 | `tunnel_config` | `{}` | ngrok：`auth_token`、`region`；frp：`server_addr`、`server_port`、`token`、`subdomain` |
 
+> 设置页的「画面变化阈值」按**当前输入源**读写 `frame_diff_thresholds[source_type]`：切换输入源会显示各自保存的值，保存时保留其他输入源。旧配置若只有 `frame_diff_threshold` 而没有 `frame_diff_thresholds`，加载时会将该单值迁移到当前 `source_type` 的场景阈值（其他场景保留默认值）。
+
 ### 命令行参数
 
 ```bash

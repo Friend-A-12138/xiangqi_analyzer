@@ -185,6 +185,19 @@ def apply_config_update(data: dict) -> dict:
     if isinstance(data.get('tunnel_config'), dict):
         merged['tunnel_config'] = {**analysis_config.get('tunnel_config', {}),
                                    **data['tunnel_config']}
+
+    # 帧差阈值按输入源分别保存，接口只提交一个场景时保留其他场景（R12）。
+    # 旧版设置页只提交 frame_diff_threshold：视为当前输入源的阈值。
+    existing_thresholds = analysis_config.get('frame_diff_thresholds')
+    existing_thresholds = (dict(existing_thresholds)
+                           if isinstance(existing_thresholds, dict) else {})
+    if isinstance(data.get('frame_diff_thresholds'), dict):
+        merged['frame_diff_thresholds'] = {
+            **existing_thresholds, **data['frame_diff_thresholds']}
+    elif 'frame_diff_threshold' in data:
+        source_type = merged.get('source_type', 'file')
+        existing_thresholds[source_type] = data['frame_diff_threshold']
+        merged['frame_diff_thresholds'] = existing_thresholds
     
     updated = normalize_config(merged)
     analysis_config.update(updated)

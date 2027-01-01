@@ -132,12 +132,12 @@
                             </div>
                         </div>
                         <div class="mb-3">
-                            <label for="frame-diff-threshold" class="form-label">画面变化阈值（灰度均方差）</label>
+                            <label for="frame-diff-threshold" class="form-label">画面变化阈值（当前输入源，灰度均方差）</label>
                             <input type="number" class="form-control" id="frame-diff-threshold"
                                    min="0" max="10000" step="0.5"
-                                   value="{{ config.frame_diff_threshold }}">
+                                   value="{{ config.frame_diff_thresholds.get(config.source_type, config.frame_diff_threshold) }}">
                             <div class="form-text">
-                                低于该值视为画面无变化，跳过检测与引擎调用；0 表示不跳过
+                                按输入源分别保存，切换输入源会显示各自的阈值；低于该值视为画面无变化，跳过检测与引擎调用，0 表示不跳过
                             </div>
                         </div>
                     </div>
@@ -297,6 +297,10 @@
 
 {% block extra_js %}
 <script>
+// 按输入源保存的帧差阈值（与后端 frame_diff_thresholds 一致）
+const FRAME_DIFF_THRESHOLDS = {{ config.frame_diff_thresholds | tojson }};
+const DEFAULT_FRAME_DIFF_THRESHOLD = {{ config.frame_diff_threshold | tojson }};
+
 // 页面加载完成后初始化
 document.addEventListener('DOMContentLoaded', function() {
     // 显示/隐藏相应的配置区域
@@ -304,6 +308,15 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // 监听信号源类型变化
     document.getElementById('source-type').addEventListener('change', toggleSourceConfig);
+
+    // 记住未保存的阈值修改，切换输入源后再切回来不会丢失
+    document.getElementById('frame-diff-threshold').addEventListener('input', function() {
+        const sourceType = document.getElementById('source-type').value;
+        const value = parseFloat(this.value);
+        if (!Number.isNaN(value)) {
+            FRAME_DIFF_THRESHOLDS[sourceType] = value;
+        }
+    });
     
     // 监听滑块变化
     document.getElementById('think-time').addEventListener('input', function() {
@@ -463,6 +476,12 @@ function refreshWindows() {
 // 显示/隐藏信号源配置
 function toggleSourceConfig() {
     const sourceType = document.getElementById('source-type').value;
+
+    // 画面变化阈值按输入源分别显示/编辑
+    const thresholdInput = document.getElementById('frame-diff-threshold');
+    const savedThreshold = FRAME_DIFF_THRESHOLDS[sourceType];
+    thresholdInput.value = (savedThreshold !== undefined && savedThreshold !== null)
+        ? savedThreshold : DEFAULT_FRAME_DIFF_THRESHOLD;
     
     // 隐藏所有配置区域
     document.getElementById('stream-config').style.display = 'none';
@@ -494,6 +513,10 @@ function saveSettings(event) {
     } else if (sourceType === 'screen') {
         sourceValue = document.getElementById('screen-region').value;
     }
+
+    // 表单只修改当前输入源的阈值，一并提交其他输入源已保存的值
+    const thresholds = Object.assign({}, FRAME_DIFF_THRESHOLDS);
+    thresholds[sourceType] = parseFloat(document.getElementById('frame-diff-threshold').value) || 0;
     
     const config = {
         engine_path: document.getElementById('engine-path').value,
@@ -504,7 +527,7 @@ function saveSettings(event) {
         player_side: document.getElementById('player-side').value,
         think_time: parseInt(document.getElementById('think-time').value),
         analysis_interval: parseInt(document.getElementById('analysis-interval').value),
-        frame_diff_threshold: parseFloat(document.getElementById('frame-diff-threshold').value) || 0,
+        frame_diff_thresholds: thresholds,
         uci_options: {
             Threads: parseInt(document.getElementById('uci-threads').value) || 1,
             Hash: parseInt(document.getElementById('uci-hash').value) || 512

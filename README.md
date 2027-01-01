@@ -276,6 +276,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 
 完整示例见 [config/config.example.json](config/config.example.json)。配置文件由 Web 设置页读写，修改后重启或保存设置即生效。
 
+> 设置页的「画面变化阈值」按**当前输入源**读写 `frame_diff_thresholds[source_type]`：切换输入源会显示各自保存的值，保存时保留其他输入源。旧配置若只有 `frame_diff_threshold` 而没有 `frame_diff_thresholds`，加载时会将该单值迁移到当前 `source_type` 的场景阈值（其他场景保留默认值）；`frame_diff_threshold` 仅作为兼容回退项保留。
+
 > ⚠️ **`player_side=auto` 的几何假设与限制**：auto 通过把红帅/黑将投影回原图，比较两者在原图中的**上下位置**
 > 判断用户执子（假定屏幕下方是用户方——JJ 象棋等对局应用的默认视角）。
 > **侧拍/斜拍镜头下该假设会失效**（棋盘的画面上下位置不再对应真实执子），auto 可能判错；

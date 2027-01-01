@@ -156,6 +156,28 @@ def _merge(base: Dict[str, Any], loaded: Dict[str, Any]) -> Dict[str, Any]:
     return base
 
 
+def _migrate_legacy_frame_diff_threshold(loaded: Dict[str, Any]) -> Dict[str, Any]:
+    """把只有旧单值 frame_diff_threshold 的配置迁移到当前输入源的场景阈值
+
+    旧配置没有 frame_diff_thresholds 时，旧单值原本作用于所有输入源；迁移时
+    只写入当前 source_type 的场景，其他场景保留默认值。已经带有
+    frame_diff_thresholds 的新配置不做迁移。
+    """
+    if not isinstance(loaded, dict):
+        return loaded
+    if 'frame_diff_threshold' not in loaded or 'frame_diff_thresholds' in loaded:
+        return loaded
+
+    migrated = dict(loaded)
+    source_type = migrated.get('source_type', 'file')
+    if source_type not in SOURCE_TYPES:
+        source_type = 'file'
+    thresholds = dict(DEFAULT_CONFIG['frame_diff_thresholds'])
+    thresholds[source_type] = migrated['frame_diff_threshold']
+    migrated['frame_diff_thresholds'] = thresholds
+    return migrated
+
+
 def load_config(config_file: Optional[str] = None) -> Dict[str, Any]:
     """加载配置文件，缺失的配置项使用默认值
 
@@ -180,6 +202,7 @@ def load_config(config_file: Optional[str] = None) -> Dict[str, Any]:
             logger.error(f"配置文件格式错误（应为JSON对象）: {path}")
             return config
 
+        loaded = _migrate_legacy_frame_diff_threshold(loaded)
         _merge(config, loaded)
         logger.info(f"配置文件已加载: {path}")
 
