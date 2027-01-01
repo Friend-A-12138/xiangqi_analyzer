@@ -1413,9 +1413,32 @@ def analysis_loop():
                                     # （auto 模式切换执子后，同一棋盘需要按新执子重新搜索）
                                     metrics.count('gate_passed')
                                     metrics.count('fen_dedup_skipped')
+                                    # 棋盘可能已平移但局面未变：位置与签名必须独立于
+                                    # 引擎结果更新，否则 ROI 会停留在旧位置（R13）。
+                                    new_roi = roi_from_keypoints(
+                                        prepared.get('keypoints'),
+                                        frame.shape[1], frame.shape[0])
+                                    last_board_roi = new_roi
+                                    last_analyzed_signature = (
+                                        frame_region_signature(frame, new_roi)
+                                        if new_roi else None)
+                                    reproject = getattr(analyzer, 'reproject_arrow', None)
+                                    if latest_arrow is not None and callable(reproject):
+                                        new_arrow = reproject(latest_arrow, prepared)
+                                        latest_arrow = new_arrow
+                                        if latest_result is not None:
+                                            latest_result['arrow'] = new_arrow
                                     logger.info(f"FEN 未变化，跳过重复引擎提交（{fen}）")
                                 else:
                                     metrics.count('gate_passed')
+                                    # 有效稳定棋盘先更新 ROI/签名，不等待引擎结果
+                                    new_roi = roi_from_keypoints(
+                                        prepared.get('keypoints'),
+                                        frame.shape[1], frame.shape[0])
+                                    last_board_roi = new_roi
+                                    last_analyzed_signature = (
+                                        frame_region_signature(frame, new_roi)
+                                        if new_roi else None)
 
                                     def _progress(info, _run_id=run_id):
                                         # 搜索中途被停止/重启/改配置：不再推送过期进度
@@ -1431,12 +1454,6 @@ def analysis_loop():
                                         timings['engine'] = float(inner.get('engine', 0.0))
 
                                         t_render = time.perf_counter()
-                                        # 每次检测成功后，都用该帧检测到的棋盘四角重新生成 ROI
-                                        new_roi = roi_from_keypoints(
-                                            result.get('keypoints'), frame.shape[1], frame.shape[0])
-                                        last_board_roi = new_roi
-                                        last_analyzed_signature = (
-                                            frame_region_signature(frame, new_roi) if new_roi else None)
                                         last_analyzed_fen = result.get('fen', fen)
                                         last_analyzed_side = result.get(
                                             'player_side', prepared.get('player_side'))

@@ -1118,6 +1118,29 @@ class XiangqiAnalyzer:
             logger.warning(f"箭头坐标计算失败: {e}")
             return None
 
+    def reproject_arrow(self, arrow: Optional[Dict],
+                        prepared: Dict) -> Optional[Dict]:
+        """按新检测到的棋盘位置重新投影已有走法箭头
+
+        用于棋盘平移但局面/FEN 未变、引擎去重跳过时，让预览箭头跟随棋盘。
+
+        Args:
+            arrow: 之前的 arrow 字段（含 from_square/to_square）
+            prepared: 本帧 prepare_analysis() 的检测结果
+
+        Returns:
+            dict | None: 重新投影后的 arrow；无法投影时返回 None
+        """
+        if not isinstance(arrow, dict) or not prepared:
+            return None
+        move = f"{arrow.get('from_square') or ''}{arrow.get('to_square') or ''}"
+        if len(move) != 4:
+            return None
+        board = prepared.get('board')
+        if not board:
+            return None
+        return self._build_arrow(move, prepared, board)
+
     def _resolve_player_side(self, detect_result: Dict, board: List[List[str]],
                              use_side_history: bool = True) -> str:
         """解析本帧实际生效的执子
