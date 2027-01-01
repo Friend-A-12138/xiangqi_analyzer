@@ -1042,19 +1042,30 @@ class XiangqiAnalyzer:
     def _layout_to_board(self, layout_pgn: List[List[str]]) -> List[List[str]]:
         """把检测器布局统一成 FEN 顺序（第0行黑方底线）
 
+        红帅在九宫的三行（第 7/8/9 行）都算“红方在下”；翻转后的布局
+        （红帅在上方九宫的第 0/1/2 行）才按 180° 旋转。都找不到时不乱转，
+        交由 FEN 合法性校验去拒绝。
+
         Args:
             layout_pgn: 检测器输出的 10x9 布局
 
         Returns:
             List[List[str]]: FEN 顺序的棋盘（红帅在下方）
         """
-        red_at_bottom = any('K' in row for row in layout_pgn[-2:])
+        try:
+            king_rows = [r for r, row in enumerate(layout_pgn) if 'K' in row]
+        except TypeError:
+            king_rows = []
 
-        if red_at_bottom:
+        if any(r >= 7 for r in king_rows):
             return [list(row) for row in layout_pgn]
 
-        logger.info("检测到红帅在上方，按180度旋转后生成FEN")
-        return [row[::-1] for row in layout_pgn[::-1]]
+        if any(r <= 2 for r in king_rows):
+            logger.info("检测到红帅在上方，按180度旋转后生成FEN")
+            return [row[::-1] for row in layout_pgn[::-1]]
+
+        logger.warning("无法从布局判断红帅方向（未在上/下九宫行找到红帅），保持原样")
+        return [list(row) for row in layout_pgn]
 
     def _board_to_fen(self, board: List[List[str]]) -> str:
         """把 FEN 顺序的棋盘转换为 FEN 字符串
