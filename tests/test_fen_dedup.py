@@ -26,15 +26,17 @@ class _StopLoop(Exception):
 
 
 class _DedupAnalyzer:
-    def __init__(self, fens):
+    def __init__(self, fens, sides=None):
         self.fens = fens
+        self.sides = sides
         self.index = 0
         self.finished = []
+        self.finished_sides = []
 
     def prepare_analysis(self, image):
-        fen = self.fens[min(self.index, len(self.fens) - 1)]
-        self.index += 1
-        return {
+        idx = min(self.index, len(self.fens) - 1)
+        fen = self.fens[idx]
+        prepared = {
             'fen': fen,
             'confidence': 0.9,
             'occluded_count': 0,
@@ -42,9 +44,15 @@ class _DedupAnalyzer:
             'keypoints': None,
             'timings': {'detect': 0.01, 'recognize': 0.01},
         }
+        if self.sides is not None:
+            prepared['player_side'] = self.sides[min(idx, len(self.sides) - 1)]
+            prepared['player_side_mode'] = 'auto'
+        self.index += 1
+        return prepared
 
     def finish_analysis(self, prepared, think_time=2000, progress_callback=None):
         self.finished.append(prepared['fen'])
+        self.finished_sides.append(prepared.get('player_side'))
         result = dict(prepared)
         result.update({
             'arrow': None,
@@ -79,6 +87,7 @@ def test_loop_skips_repeated_fen_and_counts(tmp_path, monkeypatch, caplog):
     webapp.last_board_roi = None
     webapp.last_analyzed_signature = None
     webapp.last_analyzed_fen = None
+    webapp.last_analyzed_side = None
     webapp.running = True
     webapp.metrics.reset()
 
@@ -107,6 +116,63 @@ def test_loop_skips_repeated_fen_and_counts(tmp_path, monkeypatch, caplog):
     assert counters['fen_dedup_skipped'] == 6
     assert len([name for name, _ in events if name == 'analysis_result']) == 2
     assert 'FEN 未变化，跳过重复引擎提交' in caplog.text
+
+
+def test_dedup_key_includes_player_side(tmp_path, monkeypatch, caplog):
+    """R02: auto 从红切到黑后，同一 FEN 需按黑方重新搜索，不能命中去重"""
+    caplog.set_level(logging.INFO)
+    frames = [np.full((32, 32, 3), i, dtype=np.uint8) for i in range(6)]
+    fens = [FEN_A] * 6
+    sides = ['red'] * 3 + ['black'] * 3
+
+    webapp.user_manager.users.clear()
+    webapp.user_manager.active_sessions.clear()
+    webapp.init_app({
+        'engine_path': 'x', 'source_type': 'screen', 'source_value': '',
+        'analysis_interval': 1, 'think_time': 100,
+        'stable_frame_count': 3, 'min_confidence': 0.5,
+        'frame_diff_thresholds': {'screen': 0.0},
+    }, config_file_path=str(tmp_path / 'config.json'))
+    monkeypatch.setattr(webapp, 'screen_capture', _Capture(frames))
+
+    events = []
+    monkeypatch.setattr(webapp.socketio, 'emit',
+                        lambda name, payload=None: events.append((name, payload)))
+
+    analyzer = _DedupAnalyzer(fens, sides)
+    webapp.analyzer = analyzer
+    webapp.last_board_roi = None
+    webapp.last_analyzed_signature = None
+    webapp.last_analyzed_fen = None
+    webapp.last_analyzed_side = None
+    webapp.last_analyzed_side = None
+    webapp.running = True
+    webapp.metrics.reset()
+
+    state = {'sleeps': 0}
+
+    def stop_sleep(seconds):
+        state['sleeps'] += 1
+        if state['sleeps'] >= len(fens):
+            raise _StopLoop()
+
+    monkeypatch.setattr(webapp.time, 'sleep', stop_sleep)
+    try:
+        webapp.analysis_loop()
+    except _StopLoop:
+        pass
+    finally:
+        webapp.running = False
+        webapp.analyzer = None
+
+    assert analyzer.finished == [FEN_A, FEN_A]
+    assert analyzer.finished_sides == ['red', 'black']
+    assert webapp.last_analyzed_side == 'black'
+
+    counters = webapp.metrics.snapshot()['counters']
+    assert counters['gate_passed'] == 4
+    assert counters['fen_dedup_skipped'] == 2
+    assert len([name for name, _ in events if name == 'analysis_result']) == 2
 
 
 def _logged_in_client(tmp_path, monkeypatch):

@@ -136,6 +136,7 @@ def test_loop_rejects_invalid_fen_without_engine(tmp_path, monkeypatch, caplog):
     webapp.last_board_roi = None
     webapp.last_analyzed_signature = None
     webapp.last_analyzed_fen = None
+    webapp.last_analyzed_side = None
     webapp.running = True
     webapp.metrics.reset()
 

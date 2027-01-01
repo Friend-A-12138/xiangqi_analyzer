@@ -249,6 +249,7 @@ def test_analysis_loop_stable_gate_and_progress(tmp_path, monkeypatch, caplog):
     webapp.last_board_roi = None
     webapp.last_analyzed_signature = None
     webapp.last_analyzed_fen = None
+    webapp.last_analyzed_side = None
     webapp.running = True
     webapp.metrics.reset()
 

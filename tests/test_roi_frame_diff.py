@@ -222,6 +222,7 @@ def test_analysis_loop_dynamic_roi_follows_detection(tmp_path, monkeypatch, capl
     webapp.last_board_roi = None
     webapp.last_analyzed_signature = None
     webapp.last_analyzed_fen = None
+    webapp.last_analyzed_side = None
     webapp.running = True
 
     state = {'sleeps': 0}
