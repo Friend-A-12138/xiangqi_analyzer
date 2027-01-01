@@ -25,9 +25,7 @@ class _FakeStdout:
     def readline(self):
         with self._condition:
             while not self._lines:
-                self._condition.wait(timeout=0.05)
-                if not self._lines:
-                    return ''
+                self._condition.wait()
             line = self._lines.pop(0)
         if line.startswith('bestmove h2e2'):
             self.process.first_bestmove_read.set()

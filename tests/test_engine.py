@@ -1,5 +1,5 @@
 """引擎封装单元测试：用假进程验证 UCI 交互与走子方传递"""
-import threading
+import queue
 
 import pytest
 
@@ -11,16 +11,14 @@ class FakeStdout:
     """按顺序返回预置输出"""
 
     def __init__(self):
-        self._lines = []
-        self._lock = threading.Lock()
+        self._lines = queue.Queue()
 
     def feed(self, *lines):
-        with self._lock:
-            self._lines.extend(lines)
+        for line in lines:
+            self._lines.put(line)
 
     def readline(self):
-        with self._lock:
-            return self._lines.pop(0) + '\n' if self._lines else ''
+        return self._lines.get() + '\n'
 
 
 class FakeStdin:

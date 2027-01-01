@@ -5,6 +5,7 @@
 
 import cv2
 import numpy as np
+import queue
 import subprocess
 import os
 import re
@@ -135,6 +136,8 @@ class PikafishEngine:
         # 不能交叉写 position/go 或争抢同一份 stdout。
         self._request_lock = threading.RLock()
         self.process = None
+        self._output_queue = None
+        self._reader_thread = None
         self.crash_count = 0  # 新增：追踪连续崩溃次数
         self._start_engine()
 
@@ -164,6 +167,10 @@ class PikafishEngine:
                 creationflags=creation_flags
             )
 
+            # UCI 的 readline 不可中断：用独立读取线程把 stdout 行放入队列，
+            # 请求线程只做带超时的队列读取，才能在引擎沉默时按期返回。
+            self._start_reader()
+
             # 初始化UCI
             self._send_command("uci")
             self._wait_for_response("uciok")
@@ -188,6 +195,70 @@ class PikafishEngine:
                 self._start_engine(retry_count + 1)
             else:
                 raise RuntimeError(f"引擎启动失败: {e}")
+
+    def _start_reader(self):
+        """为当前进程启动独立 stdout 读取线程，行放入有界内存的队列"""
+        process = self.process
+        output = queue.Queue()
+        self._output_queue = output
+
+        def _reader():
+            try:
+                while True:
+                    line = process.stdout.readline()
+                    if line == '':
+                        # readline 返回空串表示管道 EOF（真实进程退出/关闭）。
+                        break
+                    output.put(line)
+            except Exception as e:
+                logger.debug(f"引擎读取线程异常: {e}")
+            finally:
+                output.put(None)
+
+        thread = threading.Thread(
+            target=_reader, name='pikafish-stdout-reader', daemon=True)
+        self._reader_thread = thread
+        thread.start()
+
+    def _next_output_line(self, timeout: float) -> Optional[str]:
+        """带超时读取下一行；超时抛 TimeoutError，EOF 返回 None"""
+        output = self._output_queue
+        if output is None:
+            raise RuntimeError("引擎读取队列不可用")
+        try:
+            return output.get(timeout=max(0.0, timeout))
+        except queue.Empty as e:
+            raise TimeoutError("引擎响应超时") from e
+
+    def _discard_engine(self):
+        """强制丢弃当前进程及其输出队列，后续请求会启动全新进程"""
+        process = self.process
+        if process is not None:
+            try:
+                if process.poll() is None:
+                    process.terminate()
+            except Exception:
+                try:
+                    process.kill()
+                except Exception:
+                    pass
+        self.process = None
+        self._output_queue = None
+        self._reader_thread = None
+
+    def _stop_search_after_timeout(self):
+        """搜索超时后发送 stop；迟到输出由下一次 isready 握手丢弃/隔离"""
+        process = self.process
+        if process is None or process.poll() is not None:
+            self._discard_engine()
+            return
+        try:
+            process.stdin.write("stop\n")
+            process.stdin.flush()
+            logger.info("引擎搜索超时，已发送 stop；迟到响应将在下次握手时丢弃")
+        except Exception as e:
+            logger.debug(f"超时后发送 stop 失败: {e}")
+            self._discard_engine()
 
     def _ensure_engine_alive(self):
         """确保引擎存活，否则自动重启"""
@@ -226,24 +297,32 @@ class PikafishEngine:
         if max_time is None:
             max_time = self.timeout
 
-        start_time = time.time()
+        deadline = time.monotonic() + max_time
         responses = []
 
-        while time.time() - start_time < max_time:
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(f"引擎响应超时（{max_time}秒）")
             # 检查进程是否存活
-            if self.process.poll() is not None:
+            if self.process is None or self.process.poll() is not None:
                 self.crash_count += 1  # 检测到崩溃，计数+1
                 raise RuntimeError("引擎进程意外终止")
 
-            line = self.process.stdout.readline().strip()
+            try:
+                raw = self._next_output_line(remaining)
+            except TimeoutError:
+                raise TimeoutError(f"引擎响应超时（{max_time}秒）")
+            if raw is None:
+                self.crash_count += 1
+                raise RuntimeError("引擎进程意外终止")
+            line = raw.strip()
             if line:
                 responses.append(line)
                 if target and target in line:
                     # 成功返回，重置崩溃计数
                     self.crash_count = 0
                     return responses
-
-        raise TimeoutError(f"引擎响应超时（{max_time}秒）")
 
     def get_best_move(self, fen: str, think_time: int = 8000, depth: int = None,
                       side_to_move: str = None, progress_callback=None) -> dict:
@@ -274,6 +353,7 @@ class PikafishEngine:
     def _get_best_move_locked(self, fen: str, think_time: int = 8000,
                               depth: int = None, side_to_move: str = None,
                               progress_callback=None) -> dict:
+        search_started = False
         try:
             # 调用前确保引擎存活
             self._ensure_engine_alive()
@@ -303,20 +383,31 @@ class PikafishEngine:
                 go_command = f"go movetime {think_time}"
 
             self._send_command(go_command)
+            search_started = True
 
             # 接收输出，增加超时缓冲；边读边解析 UCI info 做渐进输出
-            wait_time = (think_time / 1000) + 15  # 原时间 + 15秒缓冲
+            wait_time = (max(0, think_time) / 1000) + self.timeout
             responses = []
             pv_line = []
-            deadline = time.time() + wait_time
+            deadline = time.monotonic() + wait_time
             got_bestmove = False
 
-            while time.time() < deadline:
-                if self.process.poll() is not None:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(f"引擎响应超时（{wait_time}秒）")
+                if self.process is None or self.process.poll() is not None:
                     self.crash_count += 1
                     raise RuntimeError("引擎进程意外终止")
 
-                line = self.process.stdout.readline().strip()
+                try:
+                    raw = self._next_output_line(remaining)
+                except TimeoutError:
+                    raise TimeoutError(f"引擎响应超时（{wait_time}秒）")
+                if raw is None:
+                    self.crash_count += 1
+                    raise RuntimeError("引擎进程意外终止")
+                line = raw.strip()
                 if not line:
                     continue
                 responses.append(line)
@@ -375,6 +466,7 @@ class PikafishEngine:
             if "引擎进程意外终止" in str(e):
                 # 标记进程已死，下次调用时会自动重启
                 self.process = None
+                self._output_queue = None
                 logger.error(f"引擎分析中崩溃，累计{self.crash_count}次")
                 return {
                     "best_move": None,
@@ -387,6 +479,12 @@ class PikafishEngine:
 
         except TimeoutError as e:
             logger.warning(f"引擎分析超时: {e}")
+            if search_started:
+                self._stop_search_after_timeout()
+            else:
+                # 握手超时可能有迟到的 readyok；直接丢弃进程，避免被下一次
+                # 请求误当成自己的握手响应。
+                self._discard_engine()
             return {
                 "best_move": None,
                 "score": None,
@@ -430,6 +528,8 @@ class PikafishEngine:
                     self.process.kill()
                 finally:
                     self.process = None
+                    self._output_queue = None
+                    self._reader_thread = None
 
 
 class ChessboardDetector:

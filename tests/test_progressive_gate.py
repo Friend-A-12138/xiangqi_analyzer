@@ -1,5 +1,6 @@
 """渐进 UCI 输出 + 稳定帧闸门测试"""
 import logging
+import queue
 from pathlib import Path
 
 import numpy as np
@@ -44,13 +45,14 @@ def test_parse_uci_info_ignores_non_info_lines():
 
 class _FakeStdout:
     def __init__(self):
-        self._lines = []
+        self._lines = queue.Queue()
 
     def feed(self, *lines):
-        self._lines.extend(lines)
+        for line in lines:
+            self._lines.put(line)
 
     def readline(self):
-        return self._lines.pop(0) + '\n' if self._lines else ''
+        return self._lines.get() + '\n'
 
 
 class _FakeStdin:
