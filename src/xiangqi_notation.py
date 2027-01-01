@@ -11,6 +11,9 @@
 - 同一列有多个同种棋子时按《象棋竞赛规则》用位置标记代替列号：
   2 个用 前/后，3 个用 前/中/后，4 个用 前/二/三/后，5 个用 前/二/三/四/后；
   前 = 更靠近对方底线的一枚（红黑各自从自己的视角判断）
+- 若同方兵/卒分布在两条或更多纵线且每条纵线都有多个，则只对这些纵线上的兵
+  按己方视角从右到左、同列从前到后统一编号（红方 一兵/二兵…，黑方 1卒/2卒…）；
+  其余纵线上的单兵不参与编号，仍用普通“兵五/卒5”格式
 """
 
 from typing import Dict, List, Optional
@@ -87,6 +90,36 @@ def _piece_name(piece: str) -> str:
     return PIECE_NAMES.get(piece, piece)
 
 
+def _multi_file_pawn_number(board: List[List[str]], piece: str, side: str,
+                            from_row: int, from_col: int) -> Optional[int]:
+    """多纵线重兵时的全局编号；不适用返回 None
+
+    仅兵/卒适用。只统计同方、同色且所在纵线有 2 个及以上兵/卒的纵线，
+    纵线按走子方视角从右往左、同列从前到后依次编号。
+    """
+    if piece not in ('P', 'p'):
+        return None
+
+    heavy_files = []
+    for col in range(BOARD_COLS):
+        rows = [row for row in range(BOARD_ROWS) if board[row][col] == piece]
+        if len(rows) >= 2:
+            heavy_files.append((file_number(col, side), col, rows))
+
+    if len(heavy_files) < 2:
+        return None
+
+    heavy_files.sort(key=lambda item: item[0])
+    number = 0
+    for _, col, rows in heavy_files:
+        ordered_rows = sorted(rows, reverse=(side == 'black'))
+        for row in ordered_rows:
+            number += 1
+            if col == from_col and row == from_row:
+                return number
+    return None
+
+
 def move_to_chinese(board: List[List[str]], move: str,
                     side: Optional[str] = None) -> Dict:
     """把坐标走法翻译为中文记谱
@@ -136,7 +169,14 @@ def move_to_chinese(board: List[List[str]], move: str,
         return {'ok': False, 'text': None, 'fallback': move,
                 'error': f'同一列有 {len(front_first_rows)} 个同种棋子，超出规则范围'}
 
-    if labels:
+    multi_file_number = _multi_file_pawn_number(
+        board, piece, side, from_row, from_col)
+    if multi_file_number is not None:
+        if multi_file_number > len(CHINESE_DIGITS):
+            return {'ok': False, 'text': None, 'fallback': move,
+                    'error': f'多纵线兵/卒编号 {multi_file_number} 超出规则范围'}
+        head = (number_text(multi_file_number, is_red) + _piece_name(piece))
+    elif labels:
         label = labels[front_first_rows.index(from_row)]
         head = label + _piece_name(piece)
     else:
