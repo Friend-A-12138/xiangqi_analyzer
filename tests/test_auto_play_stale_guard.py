@@ -1,4 +1,6 @@
-"""自动下棋竞态防护：等待对手过渡局面拦截与搜索完成后的局面复核。"""
+"""自动下棋竞态防护：等待对手过渡局面拦截、搜索完成后的局面复核与新局复位。"""
+import logging
+
 import numpy as np
 
 import web.app as webapp
@@ -277,3 +279,195 @@ def test_auto_play_result_still_current_checks_all_conditions(
     analyzer.next_prepared = _prepared(board_b)
     assert webapp._auto_play_result_still_current(analysis) == (
         False, '当前是己方走子后的确认局面，尚未轮到己方')
+
+
+def test_new_game_initial_position_resets_stale_wait_state(tmp_path):
+    """新局初始局面清掉上一盘残留的预期状态：执黑等待红方首着，执红直接搜索。"""
+    _setup_web(tmp_path)
+    initial = _expand(FEN_START)
+    initial_fen = board_to_fen(initial)
+    red_first = board_after_move(initial, 'h2e2')
+
+    def set_stale_state():
+        webapp.auto_play_expected_fen = board_to_fen(red_first)
+        webapp.auto_play_expected_board = [row[:] for row in red_first]
+        webapp.auto_play_expected_side = 'red'
+        webapp.last_analyzed_fen = 'old-settlement-board'
+        webapp.last_analyzed_side = 'red'
+        webapp.latest_arrow = {'stale': True}
+
+    # 我方执黑：红方先行，新局初始局面本身不搜索、不点击。
+    set_stale_state()
+    webapp._sync_auto_play_for_new_game(_prepared(initial, side='black'))
+    assert webapp.auto_play_expected_fen == initial_fen
+    assert webapp.auto_play_expected_board == initial
+    assert webapp.auto_play_expected_side == 'black'
+    assert webapp.last_analyzed_fen == initial_fen
+    assert webapp.last_analyzed_side == 'black'
+    assert webapp.latest_arrow is None
+
+    gate = StableFrameGate(1)
+    metrics = MetricsCollector()
+    decision = evaluate_prepared(
+        _prepared(initial, side='black'), gate=gate,
+        last_fen=webapp.last_analyzed_fen,
+        last_side=webapp.last_analyzed_side,
+        min_confidence=0.5, metrics=metrics,
+        auto_expected_fen=webapp.auto_play_expected_fen,
+        auto_expected_board=webapp.auto_play_expected_board,
+        auto_expected_side=webapp.auto_play_expected_side)
+    assert decision.action == 'dedup'
+    assert metrics.get('engine_submitted') == 0
+
+    # 红方首着恰好一步回应后，才轮到黑方搜索。
+    decision = evaluate_prepared(
+        _prepared(red_first, side='black'), gate=gate,
+        last_fen=webapp.last_analyzed_fen,
+        last_side=webapp.last_analyzed_side,
+        min_confidence=0.5, metrics=metrics,
+        auto_expected_fen=webapp.auto_play_expected_fen,
+        auto_expected_board=webapp.auto_play_expected_board,
+        auto_expected_side=webapp.auto_play_expected_side)
+    assert decision.action == 'submit'
+    assert metrics.get('engine_submitted') == 1
+
+    # 当前局刚在初始局面点击后，下一帧仍可能识别到初始局面：此时预期局面
+    # 必须保留，稳定通过后去重（不搜索、不重复点击），等对手回帖再搜索。
+    webapp.auto_play_expected_fen = board_to_fen(red_first)
+    webapp.auto_play_expected_board = [row[:] for row in red_first]
+    webapp.auto_play_expected_side = 'red'
+    webapp.last_analyzed_fen = initial_fen
+    webapp.last_analyzed_side = 'red'
+    webapp.latest_arrow = None
+    webapp._sync_auto_play_for_new_game(_prepared(initial, side='red'))
+    assert webapp.auto_play_expected_fen == board_to_fen(red_first)
+    assert webapp.auto_play_expected_board == red_first
+    assert webapp.auto_play_expected_side == 'red'
+    gate = StableFrameGate(1)
+    metrics = MetricsCollector()
+    decision = evaluate_prepared(
+        _prepared(initial, side='red'), gate=gate,
+        last_fen=webapp.last_analyzed_fen,
+        last_side=webapp.last_analyzed_side,
+        min_confidence=0.5, metrics=metrics,
+        auto_expected_fen=webapp.auto_play_expected_fen,
+        auto_expected_board=webapp.auto_play_expected_board,
+        auto_expected_side=webapp.auto_play_expected_side)
+    assert decision.action == 'dedup'
+    assert metrics.get('engine_submitted') == 0
+    decision = evaluate_prepared(
+        _prepared(red_first, side='red'), gate=gate,
+        last_fen=webapp.last_analyzed_fen,
+        last_side=webapp.last_analyzed_side,
+        min_confidence=0.5, metrics=metrics,
+        auto_expected_fen=webapp.auto_play_expected_fen,
+        auto_expected_board=webapp.auto_play_expected_board,
+        auto_expected_side=webapp.auto_play_expected_side)
+    assert decision.action == 'auto_own_move'
+    assert metrics.get('engine_submitted') == 0
+
+    # 我方执红：初始局面就是己方回合，清空等待状态后直接提交引擎。
+    set_stale_state()
+    webapp._sync_auto_play_for_new_game(_prepared(initial, side='red'))
+    assert webapp.auto_play_expected_fen is None
+    assert webapp.auto_play_expected_board is None
+    assert webapp.auto_play_expected_side is None
+    assert webapp.latest_arrow is None
+    gate = StableFrameGate(1)
+    metrics = MetricsCollector()
+    decision = evaluate_prepared(
+        _prepared(initial, side='red'), gate=gate,
+        last_fen=webapp.last_analyzed_fen,
+        last_side=webapp.last_analyzed_side,
+        min_confidence=0.5, metrics=metrics,
+        auto_expected_fen=webapp.auto_play_expected_fen,
+        auto_expected_board=webapp.auto_play_expected_board,
+        auto_expected_side=webapp.auto_play_expected_side)
+    assert decision.action == 'submit'
+    assert metrics.get('engine_submitted') == 1
+
+
+def test_analysis_loop_recovers_from_stale_state_on_new_game(
+        tmp_path, monkeypatch, caplog):
+    """上一盘残留预期状态遇到新局初始局面后复位，执黑等待红方首着再恢复自动下棋。"""
+    caplog.set_level(logging.INFO)
+    _setup_web(tmp_path)
+    frame = np.zeros((240, 320, 3), dtype=np.uint8)
+    monkeypatch.setattr(webapp, 'emulator_capture',
+                        _FakeEmulator(frame, (100, 200)))
+    initial = _expand(FEN_START)
+    initial_fen = board_to_fen(initial)
+    red_first = board_after_move(initial, 'h2e2')
+    black_reply = board_after_move(red_first, 'h9g7')
+    # 初始局面（红方先行）不搜索；红方首着后搜索一次，点击前再复核同一局面。
+    boards = [initial, red_first, red_first]
+
+    class _Analyzer:
+        def __init__(self):
+            self.prepare_calls = 0
+            self.search_calls = 0
+
+        def prepare_analysis(self, image):
+            board = [row[:] for row in boards[self.prepare_calls]]
+            self.prepare_calls += 1
+            return _prepared(board, side='black')
+
+        def finish_analysis(self, prepared, think_time=2000,
+                            progress_callback=None):
+            self.search_calls += 1
+            result = dict(prepared)
+            result.update({
+                'best_move': 'h9g7',
+                'best_move_cn': '测试走法',
+                'score': 0.42,
+                'arrow': _arrow(move='h9g7'),
+                'timings': {'detect': 0.01, 'recognize': 0.01,
+                            'engine': 0.05},
+            })
+            return result
+
+    analyzer = _Analyzer()
+    clicks = []
+    monkeypatch.setattr(webapp, 'analyzer', analyzer)
+    monkeypatch.setattr(webapp, 'auto_player', EmulatorAutoPlayer(
+        click_delay=0, clicker=lambda x, y: clicks.append((x, y)),
+        sleeper=lambda _: None))
+    events = []
+    monkeypatch.setattr(webapp.socketio, 'emit',
+                        lambda name, payload=None: events.append(name))
+    webapp.running = True
+    webapp.frame_gate.reset()
+    # 模拟上一盘：结算页被误点后留下的预期局面，以及上一局的分析记录。
+    webapp.auto_play_expected_fen = board_to_fen(red_first)
+    webapp.auto_play_expected_board = [row[:] for row in red_first]
+    webapp.auto_play_expected_side = 'red'
+    webapp.last_analyzed_fen = 'old-settlement-board'
+    webapp.last_analyzed_side = 'red'
+    webapp.latest_arrow = {'stale': True}
+    sleeps = []
+
+    def stop_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 2:
+            raise _StopLoop()
+
+    monkeypatch.setattr(webapp.time, 'sleep', stop_sleep)
+    try:
+        webapp.analysis_loop()
+    except _StopLoop:
+        pass
+    finally:
+        webapp.running = False
+        webapp.analyzer = None
+
+    assert analyzer.prepare_calls == 3
+    assert analyzer.search_calls == 1
+    assert clicks == [(110, 220), (130, 240)]
+    assert webapp.auto_play_expected_fen == board_to_fen(black_reply)
+    assert webapp.auto_play_expected_side == 'black'
+    counters = webapp.metrics.snapshot()['counters']
+    assert counters['engine_submitted'] == 1
+    assert counters.get('auto_transient_rejected', 0) == 0
+    assert counters.get('auto_own_move_skipped', 0) == 0
+    assert 'analysis_result' in events
+    assert '检测到新局初始局面（红方先行，等待对手）' in caplog.text

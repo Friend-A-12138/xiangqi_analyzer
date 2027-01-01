@@ -14,6 +14,7 @@ from .xiangqi_notation import square_to_rowcol
 logger = logging.getLogger(__name__)
 
 DEFAULT_CLICK_DELAY = 0.15
+INITIAL_BOARD_FEN = 'rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR'
 
 
 def board_after_move(board, move: str):
@@ -71,6 +72,11 @@ def board_to_fen(board) -> Optional[str]:
 def expected_fen_after_move(board, move: str) -> Optional[str]:
     """计算推荐走法执行后的局面 FEN（用于识别己方走子是否已生效）"""
     return board_to_fen(board_after_move(board, move))
+
+
+def is_initial_position(board) -> bool:
+    """判断棋盘是否为标准开局初始局面。"""
+    return board_to_fen(board) == INITIAL_BOARD_FEN
 
 
 def is_opponent_reply(expected_board, observed_board, player_side: str) -> bool:

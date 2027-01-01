@@ -57,7 +57,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| pytest | 300 个用例全部通过 |
+| pytest | 302 个用例全部通过 |
 | 系统测试 | `python test_system.py` 8/8 |
 | 单图检测 CPU | 0.216 s（demo002，476×448，预热后中位数） |
 | 单图检测 GPU | 0.028 s（RTX 5060 Ti，onnxruntime-gpu 1.32.0，约 7.8×） |

@@ -4,7 +4,7 @@
 
 ```bash
 python test_system.py                     # 模块/目录/路由自检
-python -m pytest                          # 300 个用例
+python -m pytest                          # 302 个用例
 python tests/test_pikafish.py <引擎路径>   # 引擎专项检查
 python tests/test_debug.py                # 通用调试工具
 ```

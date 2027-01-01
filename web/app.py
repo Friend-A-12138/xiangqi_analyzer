@@ -36,7 +36,8 @@ from src.realtime_pipeline import (board_tracking_from_prepared,
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.voice_output import build_voice_text
 from src.auto_player import (EmulatorAutoPlayer, board_after_move,
-                             board_to_fen)
+                             board_to_fen, is_initial_position,
+                             is_opponent_reply)
 from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
                           check_mumu_ipc)
 from src.stable_gate import StableFrameGate
@@ -1429,6 +1430,70 @@ def _auto_result_needs_fresh_check(result: dict) -> bool:
     return bool(result.get('arrow') and result.get('best_move'))
 
 
+def _sync_auto_play_for_new_game(prepared: dict) -> None:
+    """检测到标准开局局面时重置上一盘自动下棋状态。
+
+    象棋红方先行：我方执红时初始局面就是己方回合，直接清空等待状态并
+    允许引擎搜索；我方执黑时先记录“初始局面 + 等待红方第一步”，红方
+    走子前不允许引擎/点击，红方走完后由单步回应校验放行。
+    """
+    global auto_play_expected_fen, auto_play_expected_board
+    global auto_play_expected_side, last_analyzed_fen, last_analyzed_side
+    global latest_arrow
+
+    if not (analysis_config.get('auto_play', False)
+            and analysis_config.get('source_type') == 'emulator'):
+        return
+    if not isinstance(prepared, dict) or not is_initial_position(
+            prepared.get('board')):
+        return
+    side = prepared.get('player_side')
+    fen = prepared.get('fen')
+    if not fen or side not in ('red', 'black'):
+        return
+
+    if side == 'red':
+        # 当前局刚在初始局面点击后，下一帧可能仍识别到初始局面（点击尚未
+        # 在画面上生效）。此时预期局面是“初始局面经红方一步”可达的，并且
+        # 初始局面刚被本局分析过：保留等待状态，否则之后对手回合会被当成
+        # 己方回合提交引擎。只有并非本局刚产生的残留状态才清除。
+        own_move_in_flight = (
+            auto_play_expected_side == 'red'
+            and auto_play_expected_board is not None
+            and last_analyzed_fen == fen
+            and last_analyzed_side == 'red'
+            and is_opponent_reply(prepared.get('board'),
+                                  auto_play_expected_board, 'black'))
+        if own_move_in_flight:
+            return
+        changed = (auto_play_expected_fen is not None
+                   or last_analyzed_fen != fen)
+        auto_play_expected_fen = None
+        auto_play_expected_board = None
+        auto_play_expected_side = None
+        latest_arrow = None
+        if changed:
+            logger.info("自动下棋：检测到新局初始局面（红方先行，我方执红）")
+        return
+
+    changed = (
+        auto_play_expected_fen != fen
+        or auto_play_expected_board != prepared.get('board')
+        or last_analyzed_fen != fen
+        or last_analyzed_side != 'black')
+    auto_play_expected_fen = fen
+    auto_play_expected_board = [
+        row[:] for row in prepared.get('board')]
+    auto_play_expected_side = 'black'
+    # 初始局面在红方先行时不是我方搜索输入；标记为“已分析”让稳定通过后
+    # 进入去重分支，不触发引擎，也不产生虚假的己方确认计数。
+    last_analyzed_fen = fen
+    last_analyzed_side = 'black'
+    latest_arrow = None
+    if changed:
+        logger.info("自动下棋：检测到新局初始局面（红方先行，等待对手）")
+
+
 def _auto_play_result_still_current(result: dict):
     """在引擎搜索完成后重新抓帧识别，确认当前棋盘未在搜索期间变化。
 
@@ -1720,6 +1785,10 @@ def analysis_loop():
                         inner = prepared.get('timings') or {}
                         timings['detect'] = float(inner.get('detect', 0.0))
                         timings['recognize'] = float(inner.get('recognize', 0.0))
+
+                        # 上一盘结算页可能留下预期局面；检测到标准开局局面时
+                        # 必须立即复位，否则新一局会被“等待对手”状态整盘锁死。
+                        _sync_auto_play_for_new_game(prepared)
 
                         auto_expected_fen = None
                         auto_expected_board = None
