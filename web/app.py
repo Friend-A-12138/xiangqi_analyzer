@@ -72,6 +72,7 @@ latest_result = None
 latest_arrow = None
 last_analyzed_signature = None   # 上次真正做分析的帧（ROI）签名
 last_preview_signature = None    # 上次推送预览的帧签名
+last_preview_arrow = None        # 上次推送预览时叠加的箭头对象
 last_board_roi = None            # 最近一次检测得到的棋盘 ROI（原图坐标，动态更新）
 last_analyzed_fen = None         # 最近一次成功 finish_analysis 的 FEN（与 side 一起去重）
 last_analyzed_side = None        # 该次成功结果的 player_side（红/黑/auto 解析后的实际值）
@@ -897,6 +898,7 @@ def update_config():
     """更新配置"""
     global analyzer, last_analyzed_signature, last_board_roi, frame_gate, last_analyzed_fen, last_analyzed_side
     global _analyzer_rebuild_error, analysis_run_id
+    global latest_arrow, last_preview_signature, last_preview_arrow
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -925,6 +927,9 @@ def update_config():
         last_analyzed_signature = None
         last_analyzed_fen = None
         last_analyzed_side = None
+        latest_arrow = None
+        last_preview_signature = None
+        last_preview_arrow = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         _analyzer_rebuild_error = None
         analysis_run_id += 1
@@ -942,7 +947,7 @@ def update_config():
 def start_analysis():
     """开始分析"""
     global running, analyzer, capture_thread, analysis_thread, latest_arrow
-    global last_analyzed_signature, last_preview_signature, last_board_roi, last_analyzed_fen, last_analyzed_side
+    global last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
     global analysis_run_id, analysis_thread_gen
     
     session_id = session.get('session_id')
@@ -968,6 +973,7 @@ def start_analysis():
         latest_arrow = None  # 新一轮分析前清掉旧箭头，避免叠加到新画面上
         last_analyzed_signature = None
         last_preview_signature = None
+        last_preview_arrow = None
         last_board_roi = None
         last_analyzed_fen = None
         last_analyzed_side = None
@@ -993,7 +999,7 @@ def start_analysis():
 @app.route('/api/stop', methods=['POST'])
 def stop_analysis():
     """停止分析"""
-    global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_board_roi, last_analyzed_fen, last_analyzed_side
+    global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
     global analysis_run_id
     
     session_id = session.get('session_id')
@@ -1005,6 +1011,7 @@ def stop_analysis():
     latest_arrow = None
     last_analyzed_signature = None
     last_preview_signature = None
+    last_preview_arrow = None
     last_board_roi = None
     last_analyzed_fen = None
     last_analyzed_side = None
@@ -1213,6 +1220,7 @@ def _release_capture_sources():
 def capture_loop():
     """捕获循环"""
     global stream_processor, emulator_capture, screen_capture, last_preview_signature
+    global last_preview_arrow
     global last_board_roi
     
     while running:
@@ -1275,14 +1283,18 @@ def capture_loop():
                 changed, score = is_frame_changed(
                     signature, last_preview_signature,
                     frame_diff_threshold_for(analysis_config))
+                # 底图不变但走法箭头更新（或新局清除旧箭头）也必须重画一次
+                arrow = latest_arrow
+                arrow_changed = arrow is not last_preview_arrow
 
-                if changed:
+                if changed or arrow_changed:
                     last_preview_signature = signature
+                    last_preview_arrow = arrow
 
                     # 有推荐走法时，在预览帧上叠加箭头（坐标来自最近一次分析）
                     preview_frame = frame
-                    if latest_arrow:
-                        annotated = draw_on_original(frame, latest_arrow)
+                    if arrow:
+                        annotated = draw_on_original(frame, arrow)
                         if annotated is not None:
                             preview_frame = annotated
 
@@ -1402,6 +1414,11 @@ def analysis_loop():
                                 # 已停止 / 重启 / 改配置：本帧作废，不更新闸门、不提交引擎
                                 logger.debug("分析轮次已变化，丢弃过期帧")
                             else:
+                                # 新局面/新执子：旧结果的箭头坐标已失效，先摘掉旧箭头，
+                                # 避免新棋盘画面继续叠加上一局走法；新结果返回后再显示（R14）。
+                                if (fen != last_analyzed_fen
+                                        or prepared.get('player_side') != last_analyzed_side):
+                                    latest_arrow = None
                                 passed, streak = frame_gate.update(fen)
                                 if not passed:
                                     metrics.count('gate_waiting')
