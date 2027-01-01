@@ -84,11 +84,15 @@
                     自动拦截己方局面：{{ diag.gate.auto_own_move_skipped }} 次 ·
                     <strong>实际提交引擎：{{ diag.gate.engine_submitted }} 次</strong>
                 </p>
-                <p class="mb-0 small">
+                <p class="mb-1 small">
                     等待稳定：{{ diag.gate.waiting }} 次 ·
                     遮挡拒识：{{ diag.gate.rejected_occluded }} 次 ·
                     低置信度拒识：{{ diag.gate.rejected_confidence }} 次 ·
                     非法 FEN 拒识：{{ diag.gate.rejected_invalid }} 次
+                </p>
+                <p class="mb-0 small">
+                    自动下棋等待对手时忽略过渡局面：{{ diag.gate.auto_transient_rejected }} 次 ·
+                    搜索完成时局面变化并丢弃过期推荐：{{ diag.gate.auto_stale_result_discarded }} 次
                 </p>
             </div>
         </div>

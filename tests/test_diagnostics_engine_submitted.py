@@ -54,3 +54,5 @@ def test_diagnostics_engine_submitted_defaults_to_zero(tmp_path):
     assert gate['fen_dedup_skipped'] == 4
     assert gate['engine_submitted'] == 0
     assert gate['auto_own_move_skipped'] == 0
+    assert gate['auto_transient_rejected'] == 0
+    assert gate['auto_stale_result_discarded'] == 0

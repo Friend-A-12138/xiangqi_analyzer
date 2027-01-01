@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-01，pytest 收集 **296** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-01，pytest 收集 **300** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,9 +93,9 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**296 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**300 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
-- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 11；J MuMu IPC 增强控制 18。
+- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 15；J MuMu IPC 增强控制 18。
 
 ## 4. 测试点矩阵
 
@@ -113,13 +113,13 @@ python tests/test_debug.py --interactive
 | 实时生命周期 | 运行中改配置重建、停止/重启丢弃在途结果、切换输入源释放旧对象、独立上传不污染视频执子、启动重置防抖 | `test_runtime_config_rebuild.py`、`test_stop_inflight.py`、`test_source_switch.py`、`test_upload_side_independence.py` |
 | 预览/箭头刷新 | 底图签名不变时箭头变化也推送、旧局面清箭头、箭头重投影、去重不重复推送 | `test_preview_arrow_refresh.py`、`test_dedup_roi_arrow_tracking.py` |
 | 诊断/日志/回放 | 指标计数、诊断 API/页面、稳定通过/去重/实际提交区分、脱敏幂等、回放汇总、实时回放与 Web 计数一致 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py` |
-| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复 | `test_auto_play.py`、`test_stream_processor` 相关替身 |
+| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复、等待对手时忽略过渡局面、搜索完成后复核当前局面并丢弃过期推荐 | `test_auto_play.py`、`test_auto_play_stale_guard.py`、`test_stream_processor` 相关替身 |
 | MuMu IPC 增强控制 | 默认窗口方式、配置校验、DLL/安装目录探测、RGBA/翻转解码、触控按下抬起、检测与百分比、启用前检测、连接失败不回退、启动准备与停止释放、设置页提示和检测按钮 | `test_mumu_ipc.py`（假 DLL/假控制器，无真实 MuMu 依赖） |
 | 可选真实 E2E | 真实检测器 + 桩引擎：旋转图 auto 判黑、朝向、走子方与中文记谱 | `test_auto_side_e2e.py`（资产存在时） |
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **296** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **300** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -131,7 +131,7 @@ python tests/test_debug.py --interactive
 | F | 实时分析链路、去重与运行状态 | 49 |
 | G | 诊断、指标、日志与离线回放 | 28 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
-| I | 模拟器自动下棋 | 11 |
+| I | 模拟器自动下棋 | 15 |
 | J | MuMu IPC 增强控制 | 18 |
 
 ### A. 配置、用户与设置持久化（36 个）
@@ -638,7 +638,7 @@ python tests/test_debug.py --interactive
 | `test_upload_original_image_auto_infers_red` | 原图（红方在下）+ auto → 仍判红 |
 | `test_upload_rotated_image_explicit_sides_unchanged` | 显式 red/black 行为不变：black → 黑在下按黑走；red → 红在下按红走 |
 
-### I. 模拟器自动下棋（11 个）
+### I. 模拟器自动下棋（15 个）
 
 验证自动下棋的坐标换算、点击执行、安全边界、对手回合抑制、提交前拦截确认性重搜和分析循环节拍；默认配置关闭，鼠标点击通过注入替身验证，不移动真实鼠标。
 
@@ -657,6 +657,15 @@ python tests/test_debug.py --interactive
 | `test_auto_play_waits_for_opponent_after_own_move` | 己方点击后记住预期新局面，检测到该局面时抑制下一次点击；对手走子改变局面后才允许再次点击。 |
 | `test_analysis_loop_triggers_auto_play_after_engine_result` | 用假模拟器帧和假分析器运行真实 analysis_loop，确认引擎完成后触发两次点击并记录预期新局面。 |
 | `test_analysis_loop_skips_engine_for_own_move_and_resumes` | 真实 analysis_loop 连续处理 A、B、C 三个局面：B 为己方点击后的预期局面，在提交引擎前被拦截且不计实际提交引擎；对手走子到 C 后恢复搜索和点击；循环休眠扣除本轮耗时。 |
+
+#### `tests/test_auto_play_stale_guard.py`（4 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_is_opponent_reply_accepts_exactly_one_opponent_move` | 只接受对手单步走子：两个格子变化、起点清空、终点出现对手棋子；同局、连续多步、己方走子、非法形状/执子均拒绝，并覆盖吃子。 |
+| `test_evaluate_prepared_rejects_transition_and_allows_opponent_reply` | 等待对手时过渡局面返回 auto_transient 且不提交引擎、重置闸门；己方确认局面只记 auto_own_move；对手恰好一步回应才 submit；缺少预期棋盘时宁可不搜索。 |
+| `test_analysis_loop_discards_stale_result_instead_of_clicking` | 引擎返回前重新抓帧发现局面已变化：丢弃推荐、不点击、不发布 analysis_result，记录 auto_stale_result_discarded。 |
+| `test_auto_play_result_still_current_checks_all_conditions` | 复核覆盖棋盘变化、遮挡、低置信度、检测失败以及“己方走子后的确认局面”；全部不通过时拒绝点击。 |
 
 ### J. MuMu IPC 增强控制（18 个）
 

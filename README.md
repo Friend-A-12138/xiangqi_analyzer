@@ -203,7 +203,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 2. 设置页配置：信号源「模拟器」、模拟器名称或窗口标题（可点「刷新窗口」选择）、我方执子、引擎路径
 3. 保存后返回首页，点击「开始分析」
 4. 实时预览上会叠加走法箭头；画面无变化时会自动跳过检测（日志：`画面无变化，跳过`）
-5. 如需自动下棋，在设置页「模拟器名称或窗口标题」下方勾选「分析完成后自动点击走法（自动下棋）」并保存。请从轮到我方走子时开始；引擎给出推荐后会先点击起点、再点击目标点。仅在模拟器模式下生效；己方走子生效后会在提交引擎前识别确认局面并跳过重复搜索，等待对手走子后再继续
+5. 如需自动下棋，在设置页「模拟器名称或窗口标题」下方勾选「分析完成后自动点击走法（自动下棋）」并保存。请从轮到我方走子时开始；引擎给出推荐后会先点击起点、再点击目标点。仅在模拟器模式下生效；己方走子生效后会在提交引擎前识别确认局面并跳过重复搜索，等待对手走子后再继续。等待对手时会忽略动画过渡局面；引擎返回后、点击前会再次抓帧识别，若局面已变化则丢弃本次推荐、不点击
 6. 可选 MuMu IPC 增强：在「模拟器控制方式」选择「MuMu IPC 增强」，停止分析后点击「检测 MuMu IPC」。检测通过才允许保存；成功会显示截图采集耗时相对窗口方式的实测对比。该模式通过 MuMu 外部渲染器 IPC 截图并注入触摸，保留稳定帧检测。默认窗口鼠标方式保持通用；运行时若 MuMu IPC 连接失败会暂停并提示，不会静默改用鼠标
 
 ### 场景4: 通过内网穿透远程访问
@@ -269,7 +269,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `source_values` | 见下 | 各输入源分别记住的最后保存值：`{"file": "", "stream": "rtmp://127.0.0.1:1935/live/xiangqi", "emulator": "MuMu", "screen": ""}`。设置页切换输入源时自动填入对应值；没有历史记录时使用这里的默认值 |
 | `player_side` | `red` | 我方执子：`red` 红方走子 / `black` 黑方走子 / `auto` 按原图红帅与黑将的上下位置推断用户方（红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换）；棋盘朝向随其变化 |
 | `allow_mock_detector` | `false` | 默认 `false`：检测器子模块不可用时直接拒绝（不提交引擎、不产生语音）。仅演示用途可设为 `true`，结果会带 `mock: true`、`voice_text: null`，界面显示“演示模式”警告 |
-| `auto_play` | `false` | 仅模拟器模式：分析完成后自动点击推荐走法的起点和终点。点击后端由 `emulator_control_mode` 决定；己方走子生效后会在提交引擎前跳过确认性重搜，等待对手走下一手再继续，非模拟器输入不会触发点击 |
+| `auto_play` | `false` | 仅模拟器模式：分析完成后自动点击推荐走法的起点和终点。点击后端由 `emulator_control_mode` 决定；己方走子生效后会在提交引擎前跳过确认性重搜，等待对手走下一手再继续；等待期间忽略过渡局面，搜索完成后点击前复核当前棋盘，过期推荐不点击；非模拟器输入不会触发点击 |
 | `emulator_control_mode` | `window` | 模拟器控制方式：`window`＝窗口截图 + `pyautogui`（默认、通用）；`mumu_ipc`＝MuMu 外部渲染器 IPC 增强（仅 MuMu，需在设置页检测通过并保存）。默认方式要求窗口可见且不被遮挡 |
 | `mumu_install_path` | 空 | MuMu 安装根目录（包含 `shell` 或 `nx_device`）；留空时按运行中的 MuMu 进程、Windows 卸载注册表和常见目录自动探测 |
 | `mumu_instance_index` | `0` | MuMu 多开实例编号（0-99）；只有多开时需要改，主实例通常为 0 |
@@ -416,7 +416,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，296 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，300 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -456,10 +456,10 @@ python tests/test_debug.py --interactive
 
 登录后访问 `/diagnostics`（导航栏「诊断」）查看进程内指标：
 
-- **分段计时均值**：capture / diff / detect / recognize / engine / render / auto_play / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；
+- **分段计时均值**：capture / diff / detect / recognize / engine / render / auto_verify / auto_play / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；`auto_verify` 是自动下棋在引擎返回后、点击前复核当前画面的耗时；
 - **当前 ONNX provider**：实际生效的 provider、配置值、可用列表与 onnxruntime 版本、两个模型会话的 provider；
 - **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
-- **稳定帧闸门**：稳定通过率 `gate_passed / gate_checked`（通过稳定检查，包含随后被 FEN 去重跳过的帧）、去重跳过 `fen_dedup_skipped`、自动拦截己方确认局面 `auto_own_move_skipped`、实际提交引擎 `engine_submitted`（在调用引擎前单独累计，不含自动拦截），以及等待稳定、三类拒识次数；
+- **稳定帧闸门**：稳定通过率 `gate_passed / gate_checked`（通过稳定检查，包含随后被 FEN 去重跳过的帧）、去重跳过 `fen_dedup_skipped`、自动拦截己方确认局面 `auto_own_move_skipped`、等待对手时忽略过渡局面 `auto_transient_rejected`、搜索完成时丢弃过期推荐 `auto_stale_result_discarded`、实际提交引擎 `engine_submitted`（在调用引擎前单独累计，不含自动拦截/过渡忽略），以及等待稳定、三类拒识次数；
 - 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。
 
 数据保存在进程内存，重启清零；页面每 5 秒自动刷新。`/api/diagnostics` 返回同样的 JSON（需登录）。

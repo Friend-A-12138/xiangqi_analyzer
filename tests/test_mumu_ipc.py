@@ -113,6 +113,9 @@ def _web_setup(tmp_path, **overrides):
     webapp.emulator_capture = None
     webapp.screen_capture = None
     webapp.stream_processor = None
+    webapp.auto_play_expected_fen = None
+    webapp.auto_play_expected_board = None
+    webapp.auto_play_expected_side = None
     webapp.metrics.reset()
     client = webapp.app.test_client()
     client.post('/login', data={'username': 'admin', 'password': 'admin123'})

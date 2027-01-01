@@ -6,6 +6,7 @@ Web 实时分析循环和离线回放基准共用这里的判定逻辑与计数�
 from dataclasses import dataclass
 from typing import Callable, Optional
 
+from .auto_player import is_opponent_reply
 from .chess_validator import validate_fen
 from .frame_diff import (frame_region_signature, is_frame_changed,
                          roi_from_keypoints)
@@ -31,6 +32,8 @@ class PreparedDecision:
         waiting：已计入本轮连续帧，等待更多一致帧；
         dedup：通过闸门但同 FEN 同执子已分析，跳过引擎；
         auto_own_move：自动下棋己方点击后预期出现的局面，通过闸门但不提交引擎；
+        auto_transient：自动下棋等待对手时，既不是己方确认局面也不是对手单步
+        回应后的局面，按过渡帧拒绝并重置闸门；
         submit：通过闸门且需要提交引擎；
         stale：实时轮次已变化，不更新闸门也不提交。
     """
@@ -71,7 +74,9 @@ def board_tracking_from_prepared(frame, prepared):
 def evaluate_prepared(prepared, *, gate, last_fen, last_side,
                       min_confidence: float, metrics,
                       can_submit: Optional[Callable[[], bool]] = None,
-                      auto_expected_fen: Optional[str] = None) -> PreparedDecision:
+                      auto_expected_fen: Optional[str] = None,
+                      auto_expected_board=None,
+                      auto_expected_side: Optional[str] = None) -> PreparedDecision:
     """对已检测结果执行质量、FEN、稳定帧闸门与去重判定
 
     与原有实时循环保持相同的计数顺序与语义：
@@ -80,6 +85,9 @@ def evaluate_prepared(prepared, *, gate, last_fen, last_side,
 
     auto_expected_fen 用于自动下棋：己方点击后出现的预期局面已由闸门确认，
     但当前轮到对手走子，直接返回 auto_own_move，不占用引擎搜索时间。
+    等待对手期间，只有己方确认局面、上一个已分析局面，或由确认局面经过
+    对手恰好一步走子得到的新局面可以继续；其它稳定画面按过渡帧拒绝，
+    避免引擎在对手回合误搜索。
     """
     metrics.count('gate_checked')
     quality_ok, reason = evaluate_frame_quality(
@@ -108,6 +116,25 @@ def evaluate_prepared(prepared, *, gate, last_fen, last_side,
     if can_submit is not None and not can_submit():
         return PreparedDecision(action='stale', fen=fen, side=side)
 
+    if auto_expected_fen is not None:
+        same_as_last = (fen == last_fen and side == last_side)
+        own_move_confirmed = (
+            fen == auto_expected_fen
+            and (auto_expected_side is None or side == auto_expected_side))
+        if not same_as_last and not own_move_confirmed:
+            side_ok = auto_expected_side is None or side == auto_expected_side
+            is_reply = (
+                side_ok and auto_expected_board is not None
+                and is_opponent_reply(
+                    auto_expected_board, prepared.get('board'),
+                    auto_expected_side or side))
+            if not is_reply:
+                gate.reset()
+                metrics.count('auto_transient_rejected')
+                return PreparedDecision(
+                    action='auto_transient', fen=fen, side=side,
+                    reason='等待对手走子，忽略未确认的过渡局面')
+
     passed, streak = gate.update(fen)
     if not passed:
         metrics.count('gate_waiting')
@@ -118,7 +145,8 @@ def evaluate_prepared(prepared, *, gate, last_fen, last_side,
         metrics.count('fen_dedup_skipped')
         return PreparedDecision(action='dedup', fen=fen, side=side, streak=streak)
 
-    if auto_expected_fen is not None and fen == auto_expected_fen:
+    if (auto_expected_fen is not None and fen == auto_expected_fen
+            and (auto_expected_side is None or side == auto_expected_side)):
         metrics.count('gate_passed')
         metrics.count('auto_own_move_skipped')
         return PreparedDecision(action='auto_own_move', fen=fen, side=side,

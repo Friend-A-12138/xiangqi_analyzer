@@ -73,6 +73,63 @@ def expected_fen_after_move(board, move: str) -> Optional[str]:
     return board_to_fen(board_after_move(board, move))
 
 
+def is_opponent_reply(expected_board, observed_board, player_side: str) -> bool:
+    """判断 observed_board 是否恰好是 expected_board 上对手走一步后的局面。
+
+    用于自动下棋点击后的等待阶段：只允许己方落子后的确认局面，或对手从
+    该局面走一步后的新局面进入引擎；其它稳定画面（动画中间帧、误识别等）
+    一律视为过渡局面。这里只验证“对手单步走子”的棋子变化，不承担完整
+    走法合法性/将军规则判断；引擎本身仍会校验输入局面的合法性。
+
+    Args:
+        expected_board: 己方点击后预期到达的棋盘（FEN 顺序的 10x9 数组）
+        observed_board: 当前检测到的棋盘
+        player_side: 我方实际执子（red / black）
+    """
+    if player_side not in ('red', 'black'):
+        return False
+    try:
+        if (len(expected_board) != 10 or len(observed_board) != 10
+                or any(len(row) != 9 for row in expected_board)
+                or any(len(row) != 9 for row in observed_board)):
+            return False
+    except TypeError:
+        return False
+
+    diffs = []
+    for row in range(10):
+        for col in range(9):
+            if expected_board[row][col] != observed_board[row][col]:
+                diffs.append((row, col))
+    if len(diffs) != 2:
+        return False
+
+    for source_index in range(2):
+        source_row, source_col = diffs[source_index]
+        dest_row, dest_col = diffs[1 - source_index]
+        moving_piece = expected_board[source_row][source_col]
+        dest_before = expected_board[dest_row][dest_col]
+        if not isinstance(moving_piece, str) or moving_piece in ('.', 'x', 'X'):
+            continue
+        # 对手棋子颜色与我方相反
+        opponent_is_red = (player_side == 'black')
+        if moving_piece.isupper() != opponent_is_red:
+            continue
+        # 走子后起点为空、终点出现同一个对手棋子；其余格子保持不变
+        if observed_board[source_row][source_col] != '.':
+            continue
+        if observed_board[dest_row][dest_col] != moving_piece:
+            continue
+        if isinstance(dest_before, str) and dest_before not in ('.', 'x', 'X'):
+            dest_is_our_piece = (
+                dest_before.isupper() if player_side == 'red'
+                else dest_before.islower())
+            if not dest_is_our_piece:
+                continue
+        return True
+    return False
+
+
 def move_screen_points(arrow, origin: Sequence[float]):
     """把 arrow.original 的帧内坐标换算为屏幕坐标
 

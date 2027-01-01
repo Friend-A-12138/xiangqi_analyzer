@@ -91,6 +91,9 @@ def _setup_web(tmp_path, **overrides):
     }
     config.update(overrides)
     webapp.init_app(config, config_file_path=str(tmp_path / 'config.json'))
+    webapp.auto_play_expected_fen = None
+    webapp.auto_play_expected_board = None
+    webapp.auto_play_expected_side = None
 
 
 def test_expected_fen_after_move_and_capture():
@@ -363,7 +366,9 @@ def test_analysis_loop_skips_engine_for_own_move_and_resumes(
     board_a = _expand(FEN_START)
     board_b = board_after_move(board_a, 'h2e2')
     board_c = board_after_move(board_b, 'h9g7')
-    boards = [board_a, board_b, board_c]
+    # 每轮主检测之后，引擎返回前还会重新抓帧复核一次，因此 A、C 各出现
+    # 两次；B 是己方走子确认局，不进入引擎也不再复核。
+    boards = [board_a, board_a, board_b, board_c, board_c]
 
     class _Analyzer:
         def __init__(self):
@@ -412,6 +417,8 @@ def test_analysis_loop_skips_engine_for_own_move_and_resumes(
                                            clicker=lambda x, y: clicks.append((x, y)),
                                            sleeper=lambda _: None))
     monkeypatch.setattr(webapp, 'auto_play_expected_fen', None)
+    monkeypatch.setattr(webapp, 'auto_play_expected_board', None)
+    monkeypatch.setattr(webapp, 'auto_play_expected_side', None)
     monkeypatch.setattr(webapp.socketio, 'emit', lambda *args, **kwargs: None)
     webapp.latest_arrow = None
     webapp.latest_result = None
@@ -439,7 +446,7 @@ def test_analysis_loop_skips_engine_for_own_move_and_resumes(
         webapp.analyzer = None
 
     # 局面 A 搜索并点击 -> B 仅识别并跳过引擎 -> C 重新搜索并点击
-    assert analyzer.prepare_calls == 3
+    assert analyzer.prepare_calls == 5
     assert analyzer.search_calls == 2
     assert clicks == [(110, 220), (130, 240), (105, 206), (107, 208)]
     counters = webapp.metrics.snapshot()['counters']

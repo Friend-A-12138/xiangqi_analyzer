@@ -35,7 +35,8 @@ from src.realtime_pipeline import (board_tracking_from_prepared,
                                    check_frame_change, evaluate_prepared)
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.voice_output import build_voice_text
-from src.auto_player import EmulatorAutoPlayer, expected_fen_after_move
+from src.auto_player import (EmulatorAutoPlayer, board_after_move,
+                             board_to_fen)
 from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
                           check_mumu_ipc)
 from src.stable_gate import StableFrameGate
@@ -85,6 +86,8 @@ frame_gate = StableFrameGate(3)  # 稳定帧闸门：FEN 连续 N 帧一致才�
 analysis_config = default_config()
 auto_player = EmulatorAutoPlayer()
 auto_play_expected_fen = None   # 自动下棋点击后预期到达的局面（识别己方走子是否生效）
+auto_play_expected_board = None  # 上述预期局面的棋盘数组（校验对手单步回应）
+auto_play_expected_side = None   # 上述预期局面下我方的实际执子
 
 # 内网穿透管理器与实际监听端口（用于 ngrok/frp 转发）
 tunnel_manager = None
@@ -700,6 +703,11 @@ def _diagnostics_snapshot() -> dict:
         'engine_submitted': counters.get('engine_submitted', 0),
         # 自动下棋：己方走子后的预期局面已由闸门确认，提前跳过引擎的次数
         'auto_own_move_skipped': counters.get('auto_own_move_skipped', 0),
+        # 自动下棋：等待对手期间被忽略的过渡/误识别局面数
+        'auto_transient_rejected': counters.get('auto_transient_rejected', 0),
+        # 自动下棋：引擎搜索完成时局面已变化，丢弃过期推荐且不点击的次数
+        'auto_stale_result_discarded': counters.get(
+            'auto_stale_result_discarded', 0),
         'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
         'stable_frame_count': analysis_config.get('stable_frame_count', 3),
         'min_confidence': analysis_config.get('min_confidence', 0.5),
@@ -1003,7 +1011,7 @@ def update_config():
     global analyzer, last_analyzed_signature, last_board_roi, frame_gate, last_analyzed_fen, last_analyzed_side
     global _analyzer_rebuild_error, analysis_run_id
     global latest_arrow, last_preview_signature, last_preview_arrow
-    global auto_play_expected_fen
+    global auto_play_expected_fen, auto_play_expected_board, auto_play_expected_side
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -1064,6 +1072,8 @@ def update_config():
         last_preview_signature = None
         last_preview_arrow = None
         auto_play_expected_fen = None
+        auto_play_expected_board = None
+        auto_play_expected_side = None
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         _analyzer_rebuild_error = None
         analysis_run_id += 1
@@ -1084,6 +1094,7 @@ def start_analysis():
     global emulator_capture
     global last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
     global analysis_run_id, analysis_thread_gen, auto_play_expected_fen
+    global auto_play_expected_board, auto_play_expected_side
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -1125,6 +1136,8 @@ def start_analysis():
         last_analyzed_fen = None
         last_analyzed_side = None
         auto_play_expected_fen = None
+        auto_play_expected_board = None
+        auto_play_expected_side = None
         frame_gate.reset()
         
         # 启动捕获线程
@@ -1149,6 +1162,7 @@ def stop_analysis():
     """停止分析"""
     global running, latest_arrow, last_analyzed_signature, last_preview_signature, last_preview_arrow, last_board_roi, last_analyzed_fen, last_analyzed_side
     global analysis_run_id, auto_play_expected_fen
+    global auto_play_expected_board, auto_play_expected_side
     
     session_id = session.get('session_id')
     if not session_id or not user_manager.is_logged_in(session_id):
@@ -1164,6 +1178,8 @@ def stop_analysis():
     last_analyzed_fen = None
     last_analyzed_side = None
     auto_play_expected_fen = None
+    auto_play_expected_board = None
+    auto_play_expected_side = None
     frame_gate.reset()
     _release_capture_sources()
     logger.info("分析已停止")
@@ -1321,7 +1337,8 @@ def handle_disconnect():
 
 # 后台线程
 # 分析循环里由 Web 层计时的阶段；detect/recognize/engine 由分析器内部计时并写入 metrics
-_WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'auto_play', 'total')
+_WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'auto_verify',
+                      'auto_play', 'total')
 
 
 def _emit_engine_progress(info: dict) -> None:
@@ -1401,9 +1418,66 @@ def _release_capture_sources():
     _close_capture_object(old_emulator)
 
 
+def _auto_result_needs_fresh_check(result: dict) -> bool:
+    """自动下棋的可执行结果在点击前需要复核当前画面是否仍是分析局面。"""
+    if not analysis_config.get('auto_play', False):
+        return False
+    if analysis_config.get('source_type') != 'emulator':
+        return False
+    if not isinstance(result, dict) or result.get('mock'):
+        return False
+    return bool(result.get('arrow') and result.get('best_move'))
+
+
+def _auto_play_result_still_current(result: dict):
+    """在引擎搜索完成后重新抓帧识别，确认当前棋盘未在搜索期间变化。
+
+    Returns:
+        (ok, reason)：ok=False 时调用方必须丢弃本次结果、不得点击，
+        并把该帧当作新一轮稳定确认的起点。
+    """
+    if analyzer is None or emulator_capture is None:
+        return False, '分析器或模拟器采集器不可用'
+    try:
+        fresh_frame = emulator_capture.capture()
+    except Exception as exc:
+        return False, f'重新截图失败: {exc}'
+    if fresh_frame is None:
+        return False, '重新截图失败'
+    try:
+        fresh = analyzer.prepare_analysis(fresh_frame)
+    except Exception as exc:
+        return False, f'重新检测失败: {exc}'
+    if not fresh:
+        return False, '当前画面未检测到棋盘'
+    try:
+        occluded = int(fresh.get('occluded_count') or 0)
+    except (TypeError, ValueError):
+        occluded = 1
+    if occluded > 0:
+        return False, f'当前画面有遮挡（{occluded} 处）'
+    try:
+        confidence = float(fresh.get('confidence'))
+    except (TypeError, ValueError):
+        return False, '当前画面置信度无法确认'
+    min_confidence = float(analysis_config.get('min_confidence', 0.5))
+    if confidence < min_confidence:
+        return False, f'当前画面置信度不足（{confidence:.2f} < {min_confidence:.2f}）'
+    fresh_fen = fresh.get('fen')
+    if fresh_fen != result.get('fen'):
+        return False, '棋盘局面已变化'
+    if fresh.get('player_side') != result.get('player_side'):
+        return False, '当前执子判断已变化'
+    if (auto_play_expected_fen is not None
+            and fresh_fen == auto_play_expected_fen):
+        return False, '当前是己方走子后的确认局面，尚未轮到己方'
+    return True, ''
+
+
 def _maybe_auto_play(result: dict, frame_origin) -> bool:
     """模拟器模式自动下棋：点击推荐走法起点/终点，并在对手回合不重复点击"""
-    global auto_play_expected_fen
+    global auto_play_expected_fen, auto_play_expected_board
+    global auto_play_expected_side
 
     if not analysis_config.get('auto_play', False):
         return False
@@ -1444,9 +1518,10 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
             logger.warning("自动下棋：模拟器窗口位置已变化或不可用，跳过本次点击")
             return False
 
-    expected_fen = expected_fen_after_move(
+    expected_board = board_after_move(
         result.get('board'), result.get('best_move'))
-    if not expected_fen:
+    expected_fen = board_to_fen(expected_board)
+    if not expected_fen or expected_board is None:
         logger.warning("自动下棋：无法计算点击后的局面，跳过本次点击")
         return False
 
@@ -1462,6 +1537,8 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
         return False
 
     auto_play_expected_fen = expected_fen
+    auto_play_expected_board = [row[:] for row in expected_board]
+    auto_play_expected_side = result.get('player_side')
     logger.info(
         f"自动下棋：已点击 {result.get('best_move')}，等待对手走子")
     return True
@@ -1645,9 +1722,13 @@ def analysis_loop():
                         timings['recognize'] = float(inner.get('recognize', 0.0))
 
                         auto_expected_fen = None
+                        auto_expected_board = None
+                        auto_expected_side = None
                         if (analysis_config.get('auto_play', False)
                                 and analysis_config.get('source_type') == 'emulator'):
                             auto_expected_fen = auto_play_expected_fen
+                            auto_expected_board = auto_play_expected_board
+                            auto_expected_side = auto_play_expected_side
                         decision = evaluate_prepared(
                             prepared, gate=frame_gate,
                             last_fen=last_analyzed_fen,
@@ -1655,7 +1736,9 @@ def analysis_loop():
                             min_confidence=analysis_config.get('min_confidence', 0.5),
                             metrics=metrics,
                             can_submit=lambda: run_id == analysis_run_id and running,
-                            auto_expected_fen=auto_expected_fen)
+                            auto_expected_fen=auto_expected_fen,
+                            auto_expected_board=auto_expected_board,
+                            auto_expected_side=auto_expected_side)
                         action = decision.action
 
                         if action in ('rejected_occluded', 'rejected_confidence'):
@@ -1699,6 +1782,13 @@ def analysis_loop():
                                 latest_arrow = None
                                 logger.info(
                                     "自动下棋：己方走子已生效，跳过引擎搜索，等待对手走子")
+                            elif action == 'auto_transient':
+                                # 等待对手期间既不是己方确认局面，也不是对手
+                                # 走一步后的新局：属于动画中间帧/误识别，不能搜索。
+                                last_board_roi, last_analyzed_signature = (
+                                    board_tracking_from_prepared(frame, prepared))
+                                logger.info(
+                                    "自动下棋：等待对手走子，忽略未确认的过渡局面")
                             elif action == 'submit':
                                 # 有效稳定棋盘先更新 ROI/签名，不等待引擎结果
                                 last_board_roi, last_analyzed_signature = (
@@ -1717,24 +1807,50 @@ def analysis_loop():
                                     inner = result.get('timings') or {}
                                     timings['engine'] = float(inner.get('engine', 0.0))
 
-                                    t_render = time.perf_counter()
-                                    last_analyzed_fen = result.get('fen', decision.fen)
-                                    last_analyzed_side = result.get(
-                                        'player_side', prepared.get('player_side'))
-                                    latest_result = result
-                                    latest_arrow = result.get('arrow')
+                                    auto_result_stale = False
+                                    if _auto_result_needs_fresh_check(result):
+                                        t_verify = time.perf_counter()
+                                        fresh_ok, fresh_reason = (
+                                            _auto_play_result_still_current(result))
+                                        timings['auto_verify'] = (
+                                            time.perf_counter() - t_verify)
+                                        if not fresh_ok:
+                                            auto_result_stale = True
+                                            metrics.count(
+                                                'auto_stale_result_discarded')
+                                            frame_gate.reset()
+                                            logger.info(
+                                                "自动下棋：搜索完成时棋盘已变化或"
+                                                f"无法确认（{fresh_reason}），"
+                                                "丢弃本次过期推荐且不点击")
 
-                                    # 只推送文本信息，图像单独走 /api/result
-                                    socketio.emit('analysis_result', serialize_result(result))
-                                    timings['render'] = time.perf_counter() - t_render
-                                    if (analysis_config.get('auto_play', False)
-                                            and analysis_config.get('source_type') == 'emulator'):
-                                        t_auto = time.perf_counter()
-                                        try:
-                                            _maybe_auto_play(result, frame_origin)
-                                        except Exception as e:
-                                            logger.warning(f"自动下棋执行失败: {e}")
-                                        timings['auto_play'] = time.perf_counter() - t_auto
+                                    if not auto_result_stale:
+                                        t_render = time.perf_counter()
+                                        last_analyzed_fen = result.get(
+                                            'fen', decision.fen)
+                                        last_analyzed_side = result.get(
+                                            'player_side',
+                                            prepared.get('player_side'))
+                                        latest_result = result
+                                        latest_arrow = result.get('arrow')
+
+                                        # 只推送文本信息，图像单独走 /api/result
+                                        socketio.emit(
+                                            'analysis_result',
+                                            serialize_result(result))
+                                        timings['render'] = (
+                                            time.perf_counter() - t_render)
+                                        if (analysis_config.get('auto_play', False)
+                                                and analysis_config.get('source_type') == 'emulator'):
+                                            t_auto = time.perf_counter()
+                                            try:
+                                                _maybe_auto_play(
+                                                    result, frame_origin)
+                                            except Exception as e:
+                                                logger.warning(
+                                                    f"自动下棋执行失败: {e}")
+                                            timings['auto_play'] = (
+                                                time.perf_counter() - t_auto)
                     else:
                         # 检测明确失败（prepare_analysis 返回 None）：本帧不属于
                         # 连续稳定序列，必须清空此前累计的一致帧计数（R11）。
