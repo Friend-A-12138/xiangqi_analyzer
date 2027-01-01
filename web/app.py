@@ -662,6 +662,8 @@ def _diagnostics_snapshot() -> dict:
         'rejected_confidence': counters.get('gate_rejected_confidence', 0),
         'rejected_invalid': counters.get('gate_rejected_invalid', 0),
         'fen_dedup_skipped': counters.get('fen_dedup_skipped', 0),
+        # 稳定通过（含去重）之外单独统计真正提交引擎的次数（R18）
+        'engine_submitted': counters.get('engine_submitted', 0),
         'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
         'stable_frame_count': analysis_config.get('stable_frame_count', 3),
         'min_confidence': analysis_config.get('min_confidence', 0.5),

@@ -449,7 +449,7 @@ python tests/test_debug.py --interactive
 - **分段计时均值**：capture / diff / detect / recognize / engine / render / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；
 - **当前 ONNX provider**：实际生效的 provider、配置值、可用列表与 onnxruntime 版本、两个模型会话的 provider；
 - **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
-- **稳定帧闸门放行率**：`gate_passed / gate_checked`，以及等待稳定、遮挡拒识、低置信度拒识次数；
+- **稳定帧闸门**：稳定通过率 `gate_passed / gate_checked`（通过稳定检查，包含随后被 FEN 去重跳过的帧）、去重跳过 `fen_dedup_skipped`、实际提交引擎 `engine_submitted`（在调用引擎前单独累计，与通过次数分开），以及等待稳定、三类拒识次数；
 - 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。
 
 数据保存在进程内存，重启清零；页面每 5 秒自动刷新。`/api/diagnostics` 返回同样的 JSON（需登录）。

@@ -74,16 +74,20 @@
         <div class="card h-100">
             <div class="card-header"><h5 class="mb-0"><i class="bi bi-shield-check"></i> 稳定帧闸门</h5></div>
             <div class="card-body">
-                <p class="mb-1"><strong>放行率：</strong>
+                <p class="mb-1"><strong>稳定通过率：</strong>
                     <span class="fs-4">{{ '%.1f'|format(diag.gate.pass_rate * 100) }}%</span>
-                    <span class="small text-muted">（{{ diag.gate.passed }} / {{ diag.gate.checked }} 次进入闸门的帧提交引擎）</span>
+                    <span class="small text-muted">（{{ diag.gate.passed }} / {{ diag.gate.checked }} 帧进入闸门并通过稳定检查）</span>
+                </p>
+                <p class="mb-1 small">
+                    稳定通过：{{ diag.gate.passed }} 次 ·
+                    去重跳过：{{ diag.gate.fen_dedup_skipped }} 次 ·
+                    <strong>实际提交引擎：{{ diag.gate.engine_submitted }} 次</strong>
                 </p>
                 <p class="mb-0 small">
                     等待稳定：{{ diag.gate.waiting }} 次 ·
                     遮挡拒识：{{ diag.gate.rejected_occluded }} 次 ·
                     低置信度拒识：{{ diag.gate.rejected_confidence }} 次 ·
-                    非法 FEN 拒识：{{ diag.gate.rejected_invalid }} 次 ·
-                    去重跳过：{{ diag.gate.fen_dedup_skipped }} 次
+                    非法 FEN 拒识：{{ diag.gate.rejected_invalid }} 次
                 </p>
             </div>
         </div>
