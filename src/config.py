@@ -75,6 +75,14 @@ DEFAULT_CONFIG = {
     'classifier_model_path': 'onnx/layout_recognition/nano_v3-0319.onnx',
     'source_type': 'file',
     'source_value': '',
+    # 按输入源分别记住设置页最后保存的值；切换输入源时自动填入对应项。
+    # 第一次使用某输入源且没有历史值时使用这里的默认值。
+    'source_values': {
+        'file': '',
+        'stream': 'rtmp://127.0.0.1:1935/live/xiangqi',
+        'emulator': 'MuMu',
+        'screen': '',
+    },
     'player_side': 'red',
     # 仅演示用途：检测器不可用时是否允许用模拟棋盘生成推荐（默认 False）
     'allow_mock_detector': False,
@@ -260,6 +268,16 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
         logger.warning(f"不支持的信号源类型: {result['source_type']}，回退为 file")
         result['source_type'] = 'file'
 
+    # source_values 按输入源记住设置页的历史值；source_value 是当前生效值。
+    # 旧配置没有 source_values 时，把非空 source_value 迁移到当前输入源；
+    # 其他输入源保留默认值（如模拟器 MuMu、流地址默认值）。
+    result['source_values'] = _normalize_source_values(result.get('source_values'))
+    current_source = result['source_type']
+    if result['source_value']:
+        result['source_values'][current_source] = result['source_value']
+    else:
+        result['source_value'] = result['source_values'][current_source]
+
     if result['tunnel_type'] not in TUNNEL_TYPES:
         logger.warning(f"不支持的内网穿透类型: {result['tunnel_type']}，回退为 ngrok")
         result['tunnel_type'] = 'ngrok'
@@ -300,6 +318,34 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     # 布尔参数（兼容 "true"/1 这类来自JSON或表单的值）
     result['enable_tunnel'] = _to_bool(result['enable_tunnel'])
     result['allow_mock_detector'] = _to_bool(result.get('allow_mock_detector', False))
+
+    return result
+
+
+def _normalize_source_values(value: Any) -> Dict[str, str]:
+    """校验按输入源分别保存的信号源值
+
+    Args:
+        value: 形如 {"stream": "rtmp://...", "emulator": "MuMu"} 的字典
+
+    Returns:
+        Dict[str, str]: 覆盖全部 source_type 的信号源值；非法输入回退默认
+    """
+    defaults = dict(DEFAULT_CONFIG['source_values'])
+
+    if value is None:
+        return defaults
+
+    if not isinstance(value, dict):
+        logger.warning(f"source_values 应为对象，已回退默认值: {value}")
+        return defaults
+
+    result = dict(defaults)
+    for source, raw in value.items():
+        if source not in SOURCE_TYPES:
+            logger.warning(f"忽略未知的信号源值场景: {source}")
+            continue
+        result[source] = '' if raw is None else str(raw).strip()
 
     return result
 
@@ -452,11 +498,17 @@ def merge_cli_args(config: Dict[str, Any], args) -> Dict[str, Any]:
     if getattr(args, 'engine_path', None):
         result['engine_path'] = args.engine_path
 
+    source_type_changed = False
     if getattr(args, 'source_type', None):
         result['source_type'] = args.source_type
+        source_type_changed = True
 
     if getattr(args, 'source_value', None):
         result['source_value'] = args.source_value
+    elif source_type_changed:
+        # 命令行只切换输入源类型时，使用该输入源记住的值（无则默认值）
+        result['source_value'] = result['source_values'].get(
+            result['source_type'], '')
 
     if getattr(args, 'enable_tunnel', False):
         result['enable_tunnel'] = True

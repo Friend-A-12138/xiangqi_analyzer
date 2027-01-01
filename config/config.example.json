@@ -4,6 +4,12 @@
   "classifier_model_path": "onnx/layout_recognition/nano_v3-0319.onnx",
   "source_type": "file",
   "source_value": "",
+  "source_values": {
+    "file": "",
+    "stream": "rtmp://127.0.0.1:1935/live/xiangqi",
+    "emulator": "MuMu",
+    "screen": ""
+  },
   "player_side": "red",
   "allow_mock_detector": false,
   "think_time": 2000,

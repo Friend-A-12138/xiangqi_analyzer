@@ -186,6 +186,26 @@ def apply_config_update(data: dict) -> dict:
         merged['tunnel_config'] = {**analysis_config.get('tunnel_config', {}),
                                    **data['tunnel_config']}
 
+    # 信号源值按输入源分别记住设置页的最后一次保存。
+    # 旧接口只提交 source_value 时更新当前输入源；切换 source_type 但未给值时，
+    # 自动取该输入源记住的值，让运行时 source_value 与设置页显示保持一致。
+    existing_source_values = analysis_config.get('source_values')
+    existing_source_values = (dict(existing_source_values)
+                              if isinstance(existing_source_values, dict) else {})
+    source_values_supplied = isinstance(data.get('source_values'), dict)
+    if source_values_supplied:
+        merged['source_values'] = {
+            **existing_source_values, **data['source_values']}
+    else:
+        merged['source_values'] = existing_source_values
+
+    source_type = merged.get('source_type', 'file')
+    if 'source_value' in data:
+        merged['source_values'][source_type] = data['source_value']
+    elif source_values_supplied or 'source_type' in data:
+        if source_type in merged['source_values']:
+            merged['source_value'] = merged['source_values'][source_type]
+
     # 帧差阈值按输入源分别保存，接口只提交一个场景时保留其他场景（R12）。
     # 旧版设置页只提交 frame_diff_threshold：视为当前输入源的阈值。
     existing_thresholds = analysis_config.get('frame_diff_thresholds')

@@ -234,6 +234,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "classifier_model_path": "onnx/layout_recognition/nano_v3-0319.onnx",
   "source_type": "file",
   "source_value": "",
+  "source_values": {"file": "", "stream": "rtmp://127.0.0.1:1935/live/xiangqi", "emulator": "MuMu", "screen": ""},
   "player_side": "red",
   "allow_mock_detector": false,
   "think_time": 2000,
@@ -260,7 +261,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | 配置项 | 默认 | 说明 |
 |---|---|---|
 | `engine_path` | 空 | Pikafish 可执行文件路径 |
-| `source_type` / `source_value` | `file` / 空 | `file`、`stream`（流地址）、`emulator`（名称或窗口标题）、`screen`（`x,y,w,h`） |
+| `source_type` / `source_value` | `file` / 空 | `file`、`stream`（流地址）、`emulator`（名称或窗口标题）、`screen`（`x,y,w,h`）；`source_value` 是当前 `source_type` 生效的值 |
+| `source_values` | 见下 | 各输入源分别记住的最后保存值：`{"file": "", "stream": "rtmp://127.0.0.1:1935/live/xiangqi", "emulator": "MuMu", "screen": ""}`。设置页切换输入源时自动填入对应值；没有历史记录时使用这里的默认值 |
 | `player_side` | `red` | 我方执子：`red` 红方走子 / `black` 黑方走子 / `auto` 按原图红帅与黑将的上下位置推断用户方（红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换）；棋盘朝向随其变化 |
 | `allow_mock_detector` | `false` | 默认 `false`：检测器子模块不可用时直接拒绝（不提交引擎、不产生语音）。仅演示用途可设为 `true`，结果会带 `mock: true`、`voice_text: null`，界面显示“演示模式”警告 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
@@ -275,6 +277,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `enable_tunnel` / `tunnel_type` / `tunnel_config` | 关闭 / ngrok | 内网穿透配置 |
 
 完整示例见 [config/config.example.json](config/config.example.json)。配置文件由 Web 设置页读写，修改后重启或保存设置即生效。
+
+> 设置页的输入源值按类型分别记忆：切换「信号源类型」时，流地址、模拟器名称/窗口标题、截图区域会自动填入各自最后保存的值；从未保存过的类型使用 `source_values` 默认值（模拟器 `MuMu`、流地址 `rtmp://127.0.0.1:1935/live/xiangqi`）。保存时写入完整 `source_values` 并同步当前 `source_value`；旧配置只有 `source_value` 而没有 `source_values` 时，加载后将其迁移到当前输入源，其他输入源保留默认值。
 
 > 设置页的「画面变化阈值」按**当前输入源**读写 `frame_diff_thresholds[source_type]`：切换输入源会显示各自保存的值，保存时保留其他输入源。旧配置若只有 `frame_diff_threshold` 而没有 `frame_diff_thresholds`，加载时会将该单值迁移到当前 `source_type` 的场景阈值（其他场景保留默认值）；`frame_diff_threshold` 仅作为兼容回退项保留。
 

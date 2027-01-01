@@ -50,19 +50,20 @@
                                 <option value="emulator" {% if config.source_type == 'emulator' %}selected{% endif %}>模拟器</option>
                                 <option value="screen" {% if config.source_type == 'screen' %}selected{% endif %}>屏幕截图</option>
                             </select>
+                            <div class="form-text">每种输入源分别记住最后保存的值，切换类型会自动填入；没有历史值时使用默认值</div>
                         </div>
                         
                         <div class="mb-3" id="stream-config" style="display: none;">
                             <label for="stream-url" class="form-label">流地址</label>
                             <input type="text" class="form-control" id="stream-url" 
-                                   value="{{ config.source_value }}" placeholder="rtmp://localhost/live/stream">
+                                   value="{{ config.source_values.stream }}" placeholder="rtmp://localhost/live/stream">
                         </div>
                         
                         <div class="mb-3" id="emulator-config" style="display: none;">
                             <label for="emulator-name" class="form-label">模拟器名称或窗口标题</label>
                             <div class="input-group">
                                 <input type="text" class="form-control" id="emulator-name" 
-                                       value="{{ config.source_value or 'MuMu' }}" placeholder="MuMu">
+                                       value="{{ config.source_values.emulator }}" placeholder="MuMu">
                                 <button class="btn btn-outline-secondary" type="button" onclick="refreshWindows()">
                                     <i class="bi bi-arrow-clockwise"></i> 刷新窗口
                                 </button>
@@ -78,7 +79,7 @@
                         <div class="mb-3" id="screen-config" style="display: none;">
                             <label for="screen-region" class="form-label">截图区域</label>
                             <input type="text" class="form-control" id="screen-region" 
-                                   value="{{ config.source_value }}" placeholder="100,100,800,600">
+                                   value="{{ config.source_values.screen }}" placeholder="100,100,800,600">
                             <div class="form-text">
                                 格式: x,y,width,height (留空表示全屏)
                             </div>
@@ -297,6 +298,14 @@
 
 {% block extra_js %}
 <script>
+// 按输入源记住的信号源值（与后端 source_values 一致）
+const SOURCE_VALUES = {{ config.source_values | tojson }};
+const SOURCE_VALUE_FIELDS = {
+    stream: 'stream-url',
+    emulator: 'emulator-name',
+    screen: 'screen-region'
+};
+
 // 按输入源保存的帧差阈值（与后端 frame_diff_thresholds 一致）
 const FRAME_DIFF_THRESHOLDS = {{ config.frame_diff_thresholds | tojson }};
 const DEFAULT_FRAME_DIFF_THRESHOLD = {{ config.frame_diff_threshold | tojson }};
@@ -308,6 +317,16 @@ document.addEventListener('DOMContentLoaded', function() {
     
     // 监听信号源类型变化
     document.getElementById('source-type').addEventListener('change', toggleSourceConfig);
+
+    // 记住各输入源尚未保存的内容，切换后再切回来不会丢失
+    Object.keys(SOURCE_VALUE_FIELDS).forEach(function(source) {
+        const input = document.getElementById(SOURCE_VALUE_FIELDS[source]);
+        if (input) {
+            input.addEventListener('input', function() {
+                SOURCE_VALUES[source] = this.value;
+            });
+        }
+    });
 
     // 记住未保存的阈值修改，切换输入源后再切回来不会丢失
     document.getElementById('frame-diff-threshold').addEventListener('input', function() {
@@ -334,6 +353,7 @@ document.addEventListener('DOMContentLoaded', function() {
     document.getElementById('window-select').addEventListener('change', function() {
         if (this.value) {
             document.getElementById('emulator-name').value = this.value;
+            SOURCE_VALUES.emulator = this.value;
         }
     });
     
@@ -477,6 +497,15 @@ function refreshWindows() {
 function toggleSourceConfig() {
     const sourceType = document.getElementById('source-type').value;
 
+    // 切换输入源时自动填入该输入源记住的值（没有历史值则显示默认值）
+    const sourceFieldId = SOURCE_VALUE_FIELDS[sourceType];
+    if (sourceFieldId) {
+        const sourceField = document.getElementById(sourceFieldId);
+        const savedSourceValue = SOURCE_VALUES[sourceType];
+        sourceField.value = (savedSourceValue !== undefined && savedSourceValue !== null)
+            ? savedSourceValue : '';
+    }
+
     // 画面变化阈值按输入源分别显示/编辑
     const thresholdInput = document.getElementById('frame-diff-threshold');
     const savedThreshold = FRAME_DIFF_THRESHOLDS[sourceType];
@@ -514,6 +543,10 @@ function saveSettings(event) {
         sourceValue = document.getElementById('screen-region').value;
     }
 
+    // 记住每个输入源当前的值；切换类型后再回来可直接恢复
+    const sourceValues = Object.assign({}, SOURCE_VALUES);
+    sourceValues[sourceType] = sourceValue;
+
     // 表单只修改当前输入源的阈值，一并提交其他输入源已保存的值
     const thresholds = Object.assign({}, FRAME_DIFF_THRESHOLDS);
     thresholds[sourceType] = parseFloat(document.getElementById('frame-diff-threshold').value) || 0;
@@ -524,6 +557,7 @@ function saveSettings(event) {
         classifier_model_path: document.getElementById('classifier-model-path').value,
         source_type: sourceType,
         source_value: sourceValue,
+        source_values: sourceValues,
         player_side: document.getElementById('player-side').value,
         think_time: parseInt(document.getElementById('think-time').value),
         analysis_interval: parseInt(document.getElementById('analysis-interval').value),
