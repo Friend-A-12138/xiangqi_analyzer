@@ -46,12 +46,18 @@ python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect
 # 完整分析：检测 + 引擎；think-time 可调
 python scripts/replay/run_replay.py --set replay_sets/phone_20261229 --think-time 500 --json out/phone.json
 
+# 实时判断链路回放：帧差 → 检测 → 质量/FEN → 稳定闸门 → 去重 → 引擎
+python scripts/replay/run_replay.py --set replay_sets/phone_20261229 --realtime --think-time 500 --json out/phone_realtime.json
+
 # 只跑前 10 帧
 python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect-only --limit 10
 ```
 
 - 使用 `config/config.json` 中的模型/引擎/provider 路径（`--config` 可换）。
-- 输出：逐帧 `wall_ms`、`detect_ms`、`recognize_ms`、`engine_ms`，以及 `summary`（阶段均值、墙钟 mean/median/min/max）。
+- 默认（单图模式）与 `--realtime` 互不影响：默认逐张调用 `analyze_image()` 测单图/单次完整耗时；`--realtime` 使用与 Web 实时循环相同的帧差、质量/FEN 校验、稳定帧闸门和去重判定，只有放行且不重复时才提交引擎。
+- 单图模式输出：逐帧 `wall_ms`、`detect_ms`、`recognize_ms`、`engine_ms`，以及 `summary`（阶段均值、墙钟 mean/median/min/max）。
+- `--realtime` 模式额外为每帧输出 `action`（`frame_diff_skipped`、`detection_failed`、`gate_rejected_*`、`gate_waiting`、`dedup`、`submit`）和 `engine_submitted`，并在 `summary.realtime_counts` 输出 `detections`、帧差跳过/变化数、`gate_checked`、`gate_waiting`、三类拒识、`gate_rejected_total`、`gate_passed`、`fen_dedup_skipped`、`engine_submitted`。相同序列与 Web 实时循环的计数口径一致。
+- `--detect-only`、`--realtime` 和不带模式的单图/完整分析互斥。
 - 建议先跑一遍让 GPU 预热，再记录结果；GPU 首次推理会慢（见 README「GPU 加速」）。
 - `metrics.reset()` 在每个回放集开始时执行，因此同一进程多次运行互不影响。
 
@@ -80,5 +86,5 @@ python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect
 
 1. 生成两套回放集（模拟器、手机实拍各一套），保存到 `replay_sets/`；
 2. 先跑基线 JSON（如 `out/baseline_emulator.json`、`out/baseline_phone.json`）；
-3. 之后每项优化（局部 ROI 差分、稳定帧闸门等）完成后用**同一组**命令重跑并对比 `summary`；
+3. 之后每项优化（局部 ROI 差分、稳定帧闸门等）完成后用**同一组**命令重跑并对比 `summary`；逐帧/逐局优化效果可用 `--realtime` 对照 `realtime_counts` 中的检测、拒识、去重与引擎提交次数；
 4. 对比时同时关注 `detect_ms` 是否上升（识别负担）与 `wall_ms` 是否下降（跳过浪费的检测/引擎）。

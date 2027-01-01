@@ -26,8 +26,12 @@ if str(ROOT) not in sys.path:
 import cv2  # noqa: E402
 
 from src.chess_analyzer import XiangqiAnalyzer  # noqa: E402
-from src.config import load_config, normalize_config  # noqa: E402
+from src.config import (frame_diff_threshold_for, load_config,
+                        normalize_config)  # noqa: E402
 from src.metrics import metrics  # noqa: E402
+from src.realtime_pipeline import (board_tracking_from_prepared,
+                                   check_frame_change, evaluate_prepared)  # noqa: E402
+from src.stable_gate import StableFrameGate  # noqa: E402
 
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.bmp')
 
@@ -79,7 +83,10 @@ def parse_args(argv=None):
     parser.add_argument('--config', default='config/config.json', help='配置文件（默认 config/config.json）')
     parser.add_argument('--limit', type=int, default=0, help='只跑前 N 帧（0 = 全部）')
     parser.add_argument('--think-time', type=int, default=500, help='引擎思考时间 ms（默认 500）')
-    parser.add_argument('--detect-only', action='store_true', help='只测检测，不启动引擎')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--detect-only', action='store_true', help='只测检测，不启动引擎')
+    mode.add_argument('--realtime', action='store_true',
+                      help='按实时判断链路回放：帧差/稳定闸门/去重后再决定是否提交引擎')
     parser.add_argument('--json', dest='out_json', default='', help='把结果写入该 JSON 文件')
     return parser.parse_args(argv)
 
@@ -110,6 +117,14 @@ def main(argv=None):
     )
 
     rows = []
+    # 实时回放模式复用 web 实时循环的判定状态
+    realtime_gate = StableFrameGate(config.get('stable_frame_count', 3))
+    realtime_roi = None
+    realtime_signature = None
+    realtime_last_fen = None
+    realtime_last_side = None
+    realtime_threshold = frame_diff_threshold_for(config)
+    realtime_min_confidence = config.get('min_confidence', 0.5)
     try:
         for index, frame_path in enumerate(frames):
             image = cv2.imread(str(frame_path))
@@ -131,6 +146,54 @@ def main(argv=None):
                     'detect_time_ms': round(
                         float((result or {}).get('detect_time') or 0.0) * 1000, 2),
                     'occluded_count': (result or {}).get('occluded_count'),
+                }
+            elif args.realtime:
+                change = check_frame_change(
+                    image, realtime_roi, realtime_signature,
+                    realtime_threshold, metrics)
+                action = 'frame_diff_skipped'
+                prepared = None
+                result = None
+                if change.changed:
+                    metrics.count('detect_calls')
+                    prepared = analyzer.prepare_analysis(image)
+                    if prepared is None:
+                        realtime_gate.reset()
+                        action = 'detection_failed'
+                    else:
+                        decision = evaluate_prepared(
+                            prepared, gate=realtime_gate,
+                            last_fen=realtime_last_fen,
+                            last_side=realtime_last_side,
+                            min_confidence=realtime_min_confidence,
+                            metrics=metrics)
+                        action = decision.action
+                        if action == 'dedup':
+                            realtime_roi, realtime_signature = (
+                                board_tracking_from_prepared(image, prepared))
+                        elif action == 'submit':
+                            realtime_roi, realtime_signature = (
+                                board_tracking_from_prepared(image, prepared))
+                            result = analyzer.finish_analysis(
+                                prepared, think_time=args.think_time)
+                            if result:
+                                realtime_last_fen = result.get(
+                                    'fen', decision.fen)
+                                realtime_last_side = result.get(
+                                    'player_side', prepared.get('player_side'))
+                wall = time.perf_counter() - start
+                inner = (result or prepared or {}).get('timings') or {}
+                row = {
+                    'frame': frame_path.name,
+                    'wall_ms': round(wall * 1000, 2),
+                    'ok': bool(result) if action == 'submit'
+                    else action in ('dedup', 'waiting'),
+                    'action': action,
+                    'engine_submitted': action == 'submit',
+                    'detect_ms': round(float(inner.get('detect', 0.0)) * 1000, 2),
+                    'recognize_ms': round(
+                        float(inner.get('recognize', 0.0)) * 1000, 2),
+                    'engine_ms': round(float(inner.get('engine', 0.0)) * 1000, 2),
                 }
             else:
                 result = analyzer.analyze_image(image, think_time=args.think_time)
@@ -155,12 +218,14 @@ def main(argv=None):
             pass
 
     stats = metrics.stage_stats()
+    counters = metrics.snapshot()['counters']
     summary = {
         'set': str(set_dir),
         'created_at': datetime.now().isoformat(timespec='seconds'),
         'frames': len(rows),
         'detect_only': bool(args.detect_only),
         'think_time_ms': args.think_time,
+        'realtime': bool(args.realtime),
         'stage_ms': {
             name: {k: round(v, 2) for k, v in stats[name].items() if k != 'count'}
             | {'count': stats[name]['count']}
@@ -168,6 +233,29 @@ def main(argv=None):
         },
         'wall': summarize_wall(rows),
     }
+    if args.realtime:
+        rejected_total = sum(counters.get(name, 0) for name in (
+            'gate_rejected_occluded', 'gate_rejected_confidence',
+            'gate_rejected_invalid'))
+        summary['realtime_counts'] = {
+            'frames': len(rows),
+            'detections': counters.get('detect_calls', 0),
+            'frame_diff_checked': counters.get('frame_diff_checked', 0),
+            'frame_diff_skipped': counters.get('frame_diff_skipped', 0),
+            'frame_diff_changed': counters.get('frame_diff_changed', 0),
+            'gate_checked': counters.get('gate_checked', 0),
+            'gate_waiting': counters.get('gate_waiting', 0),
+            'gate_rejected_occluded': counters.get(
+                'gate_rejected_occluded', 0),
+            'gate_rejected_confidence': counters.get(
+                'gate_rejected_confidence', 0),
+            'gate_rejected_invalid': counters.get(
+                'gate_rejected_invalid', 0),
+            'gate_rejected_total': rejected_total,
+            'gate_passed': counters.get('gate_passed', 0),
+            'fen_dedup_skipped': counters.get('fen_dedup_skipped', 0),
+            'engine_submitted': counters.get('engine_submitted', 0),
+        }
 
     print('\n=== 汇总 ===')
     print(json.dumps(summary, ensure_ascii=False, indent=2))

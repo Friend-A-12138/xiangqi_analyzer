@@ -27,14 +27,15 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from src.chess_analyzer import XiangqiAnalyzer, analyze_image_file
 from src.board_render import draw_on_original
 from src.frame_diff import (frame_region_signature, frame_signature,
-                            is_frame_changed, roi_from_keypoints)
+is_frame_changed)
 from src.metrics import metrics
 from src.config import frame_diff_threshold_for
 from src.image_io import ImageDecodeError, decode_image_bytes
-from src.chess_validator import validate_fen
+from src.realtime_pipeline import (board_tracking_from_prepared,
+                                   check_frame_change, evaluate_prepared)
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.voice_output import build_voice_text
-from src.stable_gate import StableFrameGate, evaluate_frame_quality
+from src.stable_gate import StableFrameGate
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
 from src.stream_processor import (RTMPStreamProcessor, EmulatorCapture,
@@ -1366,23 +1367,17 @@ def analysis_loop():
             if frame is not None and analyzer:
                 t_diff = time.perf_counter()
                 threshold = frame_diff_threshold_for(analysis_config)
-                if last_board_roi is not None:
-                    signature = frame_region_signature(frame, last_board_roi)
-                    changed, score = is_frame_changed(
-                        signature, last_analyzed_signature, threshold)
-                else:
-                    # 还没有由检测结果生成的动态 ROI：先检测一次拿到棋盘位置
-                    signature = None
-                    changed, score = True, 0.0
+                change = check_frame_change(
+                    frame, last_board_roi, last_analyzed_signature,
+                    threshold, metrics)
                 timings['diff'] = time.perf_counter() - t_diff
 
-                metrics.count('frame_diff_checked')
-                if not changed:
-                    metrics.count('frame_diff_skipped')
+                if not change.changed:
                     frame_gate.reset()
-                    logger.info(f"画面无变化，跳过（ROI 差异 {score:.2f} < 阈值 {threshold:g}）")
+                    logger.info(
+                        f"画面无变化，跳过（ROI 差异 {change.score:.2f} < 阈值 {threshold:g}）")
                 else:
-                    metrics.count('frame_diff_changed')
+                    metrics.count('detect_calls')
                     prepared = analyzer.prepare_analysis(frame)
 
                     if prepared:
@@ -1390,96 +1385,74 @@ def analysis_loop():
                         timings['detect'] = float(inner.get('detect', 0.0))
                         timings['recognize'] = float(inner.get('recognize', 0.0))
 
-                        metrics.count('gate_checked')
-                        quality_ok, reason = evaluate_frame_quality(
-                            prepared.get('confidence'), prepared.get('occluded_count'),
-                            analysis_config.get('min_confidence', 0.5))
+                        decision = evaluate_prepared(
+                            prepared, gate=frame_gate,
+                            last_fen=last_analyzed_fen,
+                            last_side=last_analyzed_side,
+                            min_confidence=analysis_config.get('min_confidence', 0.5),
+                            metrics=metrics,
+                            can_submit=lambda: run_id == analysis_run_id and running)
+                        action = decision.action
 
-                        if not quality_ok:
-                            frame_gate.reset()
-                            if '遮挡' in str(reason):
-                                metrics.count('gate_rejected_occluded')
-                            else:
-                                metrics.count('gate_rejected_confidence')
-                            logger.info(f"稳定帧闸门: 拒识（{reason}）")
+                        if action in ('rejected_occluded', 'rejected_confidence'):
+                            logger.info(f"稳定帧闸门: 拒识（{decision.reason}）")
+                        elif action == 'rejected_invalid':
+                            logger.info(
+                                f"稳定帧闸门: 拒识（FEN 非法: {decision.reason}）")
+                        elif action == 'stale':
+                            # 已停止 / 重启 / 改配置：本帧作废，不更新闸门、不提交引擎
+                            logger.debug("分析轮次已变化，丢弃过期帧")
                         else:
-                            # FEN 合法性校验：双将俱全、将帅不照面、兵卒/士象位置等
-                            fen = prepared.get('fen')
-                            fen_ok, fen_reason = validate_fen(fen)
-                            if not fen_ok:
-                                frame_gate.reset()
-                                metrics.count('gate_rejected_invalid')
-                                logger.info(f"稳定帧闸门: 拒识（FEN 非法: {fen_reason}）")
-                            elif run_id != analysis_run_id or not running:
-                                # 已停止 / 重启 / 改配置：本帧作废，不更新闸门、不提交引擎
-                                logger.debug("分析轮次已变化，丢弃过期帧")
-                            else:
-                                # 新局面/新执子：旧结果的箭头坐标已失效，先摘掉旧箭头，
-                                # 避免新棋盘画面继续叠加上一局走法；新结果返回后再显示（R14）。
-                                if (fen != last_analyzed_fen
-                                        or prepared.get('player_side') != last_analyzed_side):
-                                    latest_arrow = None
-                                passed, streak = frame_gate.update(fen)
-                                if not passed:
-                                    metrics.count('gate_waiting')
-                                    logger.info("稳定帧闸门: 等待 FEN 连续一致 "
-                                                f"({streak}/{frame_gate.stable_frames})")
-                                elif (fen == last_analyzed_fen
-                                      and prepared.get('player_side') == last_analyzed_side):
-                                    # 同一 FEN 且同一执子已成功分析过：不重复提交引擎，也不重复推送
-                                    # （auto 模式切换执子后，同一棋盘需要按新执子重新搜索）
-                                    metrics.count('gate_passed')
-                                    metrics.count('fen_dedup_skipped')
-                                    # 棋盘可能已平移但局面未变：位置与签名必须独立于
-                                    # 引擎结果更新，否则 ROI 会停留在旧位置（R13）。
-                                    new_roi = roi_from_keypoints(
-                                        prepared.get('keypoints'),
-                                        frame.shape[1], frame.shape[0])
-                                    last_board_roi = new_roi
-                                    last_analyzed_signature = (
-                                        frame_region_signature(frame, new_roi)
-                                        if new_roi else None)
-                                    reproject = getattr(analyzer, 'reproject_arrow', None)
-                                    if latest_arrow is not None and callable(reproject):
-                                        new_arrow = reproject(latest_arrow, prepared)
-                                        latest_arrow = new_arrow
-                                        if latest_result is not None:
-                                            latest_result['arrow'] = new_arrow
-                                    logger.info(f"FEN 未变化，跳过重复引擎提交（{fen}）")
-                                else:
-                                    metrics.count('gate_passed')
-                                    # 有效稳定棋盘先更新 ROI/签名，不等待引擎结果
-                                    new_roi = roi_from_keypoints(
-                                        prepared.get('keypoints'),
-                                        frame.shape[1], frame.shape[0])
-                                    last_board_roi = new_roi
-                                    last_analyzed_signature = (
-                                        frame_region_signature(frame, new_roi)
-                                        if new_roi else None)
+                            # 新局面/新执子：旧结果的箭头坐标已失效，先摘掉旧箭头，
+                            # 避免新棋盘画面继续叠加上一局走法；新结果返回后再显示（R14）。
+                            if (decision.fen != last_analyzed_fen
+                                    or decision.side != last_analyzed_side):
+                                latest_arrow = None
 
-                                    def _progress(info, _run_id=run_id):
-                                        # 搜索中途被停止/重启/改配置：不再推送过期进度
-                                        if _run_id == analysis_run_id and running:
-                                            _emit_engine_progress(info)
+                            if action == 'waiting':
+                                logger.info("稳定帧闸门: 等待 FEN 连续一致 "
+                                            f"({decision.streak}/{frame_gate.stable_frames})")
+                            elif action == 'dedup':
+                                # 棋盘可能已平移但局面未变：位置与签名必须独立于
+                                # 引擎结果更新，否则 ROI 会停留在旧位置（R13）。
+                                last_board_roi, last_analyzed_signature = (
+                                    board_tracking_from_prepared(frame, prepared))
+                                reproject = getattr(analyzer, 'reproject_arrow', None)
+                                if latest_arrow is not None and callable(reproject):
+                                    new_arrow = reproject(latest_arrow, prepared)
+                                    latest_arrow = new_arrow
+                                    if latest_result is not None:
+                                        latest_result['arrow'] = new_arrow
+                                logger.info(
+                                    f"FEN 未变化，跳过重复引擎提交（{decision.fen}）")
+                            elif action == 'submit':
+                                # 有效稳定棋盘先更新 ROI/签名，不等待引擎结果
+                                last_board_roi, last_analyzed_signature = (
+                                    board_tracking_from_prepared(frame, prepared))
 
-                                    result = analyzer.finish_analysis(
-                                        prepared, analysis_config['think_time'],
-                                        progress_callback=_progress)
+                                def _progress(info, _run_id=run_id):
+                                    # 搜索中途被停止/重启/改配置：不再推送过期进度
+                                    if _run_id == analysis_run_id and running:
+                                        _emit_engine_progress(info)
 
-                                    if result and run_id == analysis_run_id and running:
-                                        inner = result.get('timings') or {}
-                                        timings['engine'] = float(inner.get('engine', 0.0))
+                                result = analyzer.finish_analysis(
+                                    prepared, analysis_config['think_time'],
+                                    progress_callback=_progress)
 
-                                        t_render = time.perf_counter()
-                                        last_analyzed_fen = result.get('fen', fen)
-                                        last_analyzed_side = result.get(
-                                            'player_side', prepared.get('player_side'))
-                                        latest_result = result
-                                        latest_arrow = result.get('arrow')
+                                if result and run_id == analysis_run_id and running:
+                                    inner = result.get('timings') or {}
+                                    timings['engine'] = float(inner.get('engine', 0.0))
 
-                                        # 只推送文本信息，图像单独走 /api/result
-                                        socketio.emit('analysis_result', serialize_result(result))
-                                        timings['render'] = time.perf_counter() - t_render
+                                    t_render = time.perf_counter()
+                                    last_analyzed_fen = result.get('fen', decision.fen)
+                                    last_analyzed_side = result.get(
+                                        'player_side', prepared.get('player_side'))
+                                    latest_result = result
+                                    latest_arrow = result.get('arrow')
+
+                                    # 只推送文本信息，图像单独走 /api/result
+                                    socketio.emit('analysis_result', serialize_result(result))
+                                    timings['render'] = time.perf_counter() - t_render
                     else:
                         # 检测明确失败（prepare_analysis 返回 None）：本帧不属于
                         # 连续稳定序列，必须清空此前累计的一致帧计数（R11）。
