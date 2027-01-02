@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-02，pytest 收集 **348** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-02，pytest 收集 **350** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,9 +93,9 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**348 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**350 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
-- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 62；G 诊断、指标、日志与离线回放 42；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 36；J MuMu IPC 增强控制 18。
+- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 62；G 诊断、指标、日志与离线回放 42；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 38；J MuMu IPC 增强控制 18。
 
 ## 4. 测试点矩阵
 
@@ -113,13 +113,13 @@ python tests/test_debug.py --interactive
 | 实时生命周期 | 运行中改配置重建、停止/重启丢弃在途结果、切换输入源释放旧对象、独立上传不污染视频执子、启动重置防抖 | `test_runtime_config_rebuild.py`、`test_stop_inflight.py`、`test_source_switch.py`、`test_upload_side_independence.py` |
 | 预览/箭头刷新 | 底图签名不变时箭头变化也推送、旧局面清箭头、箭头重投影、去重不重复推送 | `test_preview_arrow_refresh.py`、`test_dedup_roi_arrow_tracking.py` |
 | 诊断/日志/回放 | 指标计数、窗口/累计百分比与阶段耗时、诊断 API/页面、稳定通过/去重/实际提交区分、引擎失败与 RTMP 重连计数、脱敏幂等、回放汇总、实时回放与 Web 计数一致、监控脚本 JSON/CSV 输出 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py`、`test_monitoring.py` |
-| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复、等待对手时忽略过渡局面、搜索完成后复核当前局面并丢弃过期推荐、新局初始局面复位上一盘等待状态（执红/执黑先手）、结算/3D 结算/断线/阻塞弹窗界面保护、变招局面历史与 MultiPV 候选过滤、无替代暂停自动点击 | `test_auto_play.py`、`test_auto_play_stale_guard.py`、`test_ui_state.py`、`test_variation.py`、`test_stream_processor` 相关替身 |
+| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复、等待对手时忽略过渡局面、搜索完成后复核当前局面并丢弃过期推荐、新局初始局面复位上一盘等待状态（执红/执黑先手）、结算/3D 结算/断线/阻塞弹窗界面保护、单方长将三轮循环判断、将军检测、非将军候选过滤、普通重复不变招、无替代暂停自动点击 | `test_auto_play.py`、`test_auto_play_stale_guard.py`、`test_ui_state.py`、`test_variation.py`、`test_stream_processor` 相关替身 |
 | MuMu IPC 增强控制 | 默认窗口方式、配置校验、DLL/安装目录探测、RGBA/翻转解码、触控按下抬起、检测与百分比、启用前检测、连接失败不回退、启动准备与停止释放、设置页提示和检测按钮 | `test_mumu_ipc.py`（假 DLL/假控制器，无真实 MuMu 依赖） |
 | 可选真实 E2E | 真实检测器 + 桩引擎：旋转图 auto 判黑、朝向、走子方与中文记谱 | `test_auto_side_e2e.py`（资产存在时） |
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **348** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **350** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -131,7 +131,7 @@ python tests/test_debug.py --interactive
 | F | 实时分析链路、去重与运行状态 | 62 |
 | G | 诊断、指标、日志与离线回放 | 42 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
-| I | 模拟器自动下棋 | 36 |
+| I | 模拟器自动下棋 | 38 |
 | J | MuMu IPC 增强控制 | 18 |
 
 ### A. 配置、用户与设置持久化（36 个）
@@ -680,7 +680,7 @@ python tests/test_debug.py --interactive
 | `test_upload_original_image_auto_infers_red` | 原图（红方在下）+ auto → 仍判红 |
 | `test_upload_rotated_image_explicit_sides_unchanged` | 显式 red/black 行为不变：black → 黑在下按黑走；red → 红在下按红走 |
 
-### I. 模拟器自动下棋（36 个）
+### I. 模拟器自动下棋（38 个）
 
 验证自动下棋的坐标换算、点击执行、安全边界、对手回合抑制、提交前拦截确认性重搜、界面状态保护、整局局面历史与变招、多候选过滤和分析循环节拍；默认配置关闭，鼠标点击通过注入替身验证，不移动真实鼠标。
 
@@ -723,21 +723,23 @@ python tests/test_debug.py --interactive
 | `test_auto_play_fresh_check_rejects_ui_blocked_frame` | 点击前复核发现结果页时直接拒绝自动点击、不再检测棋盘。 |
 | `test_ui_state_diagnostics_and_status_show_blocked_page` | 诊断接口、状态接口、首页与诊断页显示界面保护状态/原因和拦截帧数。 |
 
-#### `tests/test_variation.py`（12 个）
+#### `tests/test_variation.py`（14 个）
 
 | 用例 | 用途 |
 |---|---|
-| `test_variation_tracker_repeat_count_includes_first_and_resets` | 连续稳定帧不重复计数；同一局面第 2 次到达触发，阈值 3 时第 3 次触发；新局清空历史。 |
+| `test_is_in_check_rook_cannon_horse_and_pawn` | 车/炮/马/兵对帅/将的将军判断。 |
+| `test_is_in_check_initial_position_and_facing_kings` | 初始局面不被将军；将帅照面被识别为将军。 |
+| `test_long_check_requires_three_complete_cycles` | 单方连续将军必须形成三个完整循环（同一局面第 4 次出现）才触发规则变招；新局清空历史。 |
 | `test_variation_tracker_clears_history_when_browsing_back_to_last_decision` | 回到上一次决策局面视为悔棋：清空局面历史并从该局面重新计数。 |
-| `test_variation_covers_longer_our_turn_cycles` | 我方决策局面经过 2/4/6 个不同局面循环后第 2 次到达即触发变招。 |
-| `test_filter_variation_candidates_rejects_used_repeated_and_invalid` | 候选过滤排除已用走法、走子后回到已出现局面、无法计算走法的候选。 |
-| `test_finish_analysis_variation_only_when_requested_keeps_manual_best` | 手动分析默认仍用引擎最佳着；只有请求变招时才发起 MultiPV 并换招。 |
-| `test_finish_analysis_variation_without_alternative_marks_autoplay_pause` | 没有可替代走法时保留最佳着供展示，但标记 no_alternative 让自动点击暂停。 |
+| `test_generic_repetition_cycles_do_not_force_variation` | 普通重复循环即使多次出现也不自动变招（不会因历史走法/历史 FEN 任意换步）。 |
+| `test_filter_long_check_candidates_only_rejects_continuing_check` | 长将变招只排除继续将军的候选；不将军候选保留，必胜将杀允许，缺少棋盘时保守拒绝。 |
+| `test_finish_analysis_variation_only_when_requested_keeps_manual_best` | 手动分析默认仍用引擎最佳着；只有请求长将规则变招时才发起 MultiPV 并改走非将军候选。 |
+| `test_finish_analysis_variation_without_alternative_marks_autoplay_pause` | 所有候选都继续将军时保留最佳着供展示，但标记 no_alternative 让自动点击暂停。 |
 | `test_parse_uci_info_multipv` | UCI info 解析 multipv 序号、候选走法与评分。 |
 | `test_engine_requests_and_parses_multipv` | 引擎收到 MultiPV 请求时返回按序候选，并在后续普通搜索恢复 MultiPV=1。 |
-| `test_variation_config_defaults_and_clamping` | 变招默认关闭、阈值默认 2，字符串布尔与 2–10 夹取生效。 |
-| `test_settings_page_exposes_variation_controls_and_saves` | 设置页展示变招开关/阈值，POST /api/config 持久化并回显。 |
-| `test_analysis_loop_triggers_variation_on_second_occurrence` | 自动下棋 4 步循环回到同一局面：第 2 次请求多候选、排除已用走法并点击替代着，记录触发/选出/点击计数。 |
+| `test_variation_config_defaults_and_clamping` | 规则变招默认关闭、阈值默认 4，字符串布尔与 4–10 夹取生效。 |
+| `test_settings_page_exposes_variation_controls_and_saves` | 设置页展示规则变招开关/阈值，POST /api/config 持久化并回显。 |
+| `test_analysis_loop_triggers_rule_variation_after_three_long_check_cycles` | 自动下棋长将循环三次：第 4 次到达同一局面才请求非将军候选并点击替代着，记录触发/选出/点击计数。 |
 | `test_maybe_auto_play_pauses_without_alternative` | 无替代走法时只暂停自动点击并给出说明，不改变预期局面；普通结果仍可点击。 |
 
 ### J. MuMu IPC 增强控制（18 个）

@@ -44,7 +44,7 @@
 | 显示朝向 | `src/board_view.py` | 执红红在下、执黑黑在下，坐标同步旋转 |
 | 引擎交互 | `src/chess_analyzer.py` | UCI、Threads/Hash、走子方、崩溃重启 |
 | 自动下棋与界面保护 | `src/auto_player.py`、`src/ui_state.py`、`web/app.py` | 模拟器自动点击、提交/点击前复核、结果页/3D 结算/断线/阻塞弹窗安全暂停 |
-| 变招 | `src/variation.py`、`src/chess_analyzer.py` | 整局局面历史、重复局面第 N 次（默认 2）多候选替代着；手动分析仍显示最佳着 |
+| 规则变招 | `src/variation.py`、`src/xiangqi_rules.py`、`src/chess_analyzer.py` | 整局局面历史；仅在单方长将形成三个完整循环（同一局面出现 4 次）时过滤继续将军的 MultiPV 候选；普通重复与复杂棋例不自动改走；手动分析仍显示最佳着 |
 | 帧差分 | `src/frame_diff.py` | 灰度均方差阈值，跳过无变化画面 |
 | Web 与实时推送 | `web/app.py` | Flask + SocketIO，含批量与用户管理 |
 | 内网穿透 | `src/tunnel_service.py` | ngrok / frp，Web 启停 |
@@ -60,7 +60,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| pytest | 348 个用例全部通过 |
+| pytest | 350 个用例全部通过 |
 | 系统测试 | `python test_system.py` 8/8 |
 | 单图检测 CPU | 0.216 s（demo002，476×448，预热后中位数） |
 | 单图检测 GPU | 0.028 s（RTX 5060 Ti，onnxruntime-gpu 1.32.0，约 7.8×） |
@@ -84,7 +84,7 @@
 - 帧差分跳过、用户管理、内网穿透 Web 化
 - 配置中心与 Web 设置持久化
 - 模拟器自动下棋（窗口/MuMu IPC）、点击前复核、对局界面保护
-- 自动下棋变招（默认关闭，阈值默认 2，MultiPV 候选过滤）
+- 自动下棋规则变招（默认关闭，阈值默认 4；只处理单方长将，不按普通重复局面强行换步）
 - 监控脚本与统一指标（检测成功率、RTMP/引擎计数、JSON/CSV）
 
 ## ⏳ 规划中

@@ -137,17 +137,17 @@
                             <div class="form-check mt-2">
                                 <input class="form-check-input" type="checkbox" id="variation-enabled"
                                        {% if config.variation_enabled %}checked{% endif %}>
-                                <label class="form-check-label" for="variation-enabled">同一局面重复出现时自动变招（仅自动下棋）</label>
+                                <label class="form-check-label" for="variation-enabled">规则变招：仅单方长将时自动改走（仅自动下棋）</label>
                                 <div class="form-text">
-                                    默认关闭。开启后同一局面第 N 次轮到我方时改选不重复的替代走法；没有替代走法时只暂停自动点击，分析继续。手动分析仍显示最佳着。
+                                    默认关闭。开启后，只有同一局面连续循环三次（同一局面出现 4 次）、循环中我方每一步都在将军且对方没有反将时，才按规则改走不继续将军的引擎候选。普通重复局面保持最佳着；长捉、长杀等复杂棋例不自动判罚。没有非将军候选时只暂停自动点击，分析继续；手动分析仍显示最佳着。
                                 </div>
                             </div>
                             <div class="mb-3 mt-2">
-                                <label for="variation-threshold" class="form-label">变招触发次数（含首次）</label>
+                                <label for="variation-threshold" class="form-label">长将循环确认（同一局面出现次数，含首次）</label>
                                 <input type="number" class="form-control" id="variation-threshold"
-                                       min="2" max="10" value="{{ config.variation_threshold }}">
+                                       min="4" max="10" value="{{ config.variation_threshold }}">
                                 <div class="form-text">
-                                    默认 2：同一局面第 2 次轮到我方时变招；可配置 2–10。
+                                    默认 4：同一局面出现 4 次（形成 3 个完整循环）才判断；可配置 4–10。
                                 </div>
                             </div>
                         </div>
@@ -841,7 +841,7 @@ function saveSettings(event) {
         source_values: sourceValues,
         auto_play: document.getElementById('auto-play').checked,
         variation_enabled: document.getElementById('variation-enabled').checked,
-        variation_threshold: parseInt(document.getElementById('variation-threshold').value) || 2,
+        variation_threshold: parseInt(document.getElementById('variation-threshold').value) || 4,
         emulator_control_mode: emulatorControlMode,
         mumu_install_path: document.getElementById('mumu-install-path').value.trim(),
         mumu_instance_index: parseInt(document.getElementById('mumu-instance-index').value) || 0,

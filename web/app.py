@@ -1515,7 +1515,7 @@ def _variation_payload() -> dict:
     payload = variation_tracker.snapshot()
     payload.update({
         'enabled': bool(analysis_config.get('variation_enabled', False)),
-        'threshold': analysis_config.get('variation_threshold', 2),
+        'threshold': analysis_config.get('variation_threshold', 4),
         'pause_reason': variation_pause_reason,
         'triggered': counters.get('variation_triggered', 0),
         'alternative_chosen': counters.get(
@@ -1740,8 +1740,8 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
     variation = result.get('variation')
     if (isinstance(variation, dict) and variation.get('triggered')
             and not variation.get('alternative_found')):
-        _set_variation_pause_reason('变招没有可替代的走法，已暂停自动点击')
-        logger.info("自动下棋：变招没有可替代的走法，本轮不点击")
+        _set_variation_pause_reason('规则变招（长将）没有不继续将军的候选，已暂停自动点击')
+        logger.info("自动下棋：长将规则变招没有不继续将军的候选，本轮不点击")
         return False
 
     fen = result.get('fen')
@@ -2113,7 +2113,7 @@ def analysis_loop():
                                         and analysis_config.get('source_type') == 'emulator'):
                                     variation_plan = variation_tracker.begin_position(
                                         decision.fen, decision.side,
-                                        analysis_config.get('variation_threshold', 2),
+                                        analysis_config.get('variation_threshold', 4),
                                         prepared.get('board'))
                                     if variation_plan.history_reset:
                                         metrics.count('variation_history_reset')
@@ -2123,14 +2123,21 @@ def analysis_loop():
                                     if variation_plan.should_vary:
                                         metrics.count('variation_triggered')
                                         logger.info(
-                                            f"变招：局面第 {variation_plan.occurrence} 次轮到己方，"
-                                            f"排除已用走法 {list(variation_plan.used_moves)}，"
-                                            "请求多候选")
+                                            f"规则变招：同一局面第 "
+                                            f"{variation_plan.occurrence} 次出现，"
+                                            f"检测到己方单方长将循环"
+                                            f"（周期 {variation_plan.cycle_length} 步），"
+                                            "请求不继续将军的候选")
                                         variation_kwargs = {
                                             'multipv': DEFAULT_VARIATION_MULTIPV,
-                                            'avoid_moves': variation_plan.used_moves,
-                                            'avoid_fens': variation_plan.visited_fens,
+                                            'rule_variation': 'long_check',
                                         }
+                                    elif (variation_plan.new_arrival
+                                          and variation_plan.reason
+                                          == 'not_long_check'):
+                                        logger.info(
+                                            "规则变招：检测到重复局面，但未构成"
+                                            "己方单方长将，保持引擎最佳着")
 
                                 result = analyzer.finish_analysis(
                                     prepared, analysis_config['think_time'],
@@ -2152,7 +2159,7 @@ def analysis_loop():
                                         else:
                                             metrics.count('variation_no_alternative')
                                             _set_variation_pause_reason(
-                                                '变招没有可替代的走法，已暂停自动点击')
+                                                '规则变招（长将）没有不继续将军的候选，已暂停自动点击')
 
                                     auto_result_stale = False
                                     if _auto_result_needs_fresh_check(result):

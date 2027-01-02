@@ -28,7 +28,7 @@
 | 走子方 | 配置 `player_side` | 传给引擎（red→红方走子、black→黑方走子）；`auto` 按原图红帅/黑将的上下位置推断用户方，连续 3 帧一致才切换 |
 | 帧差分 | `src/frame_diff.py` | 160×120 灰度签名 + MSE 阈值，跳过无变化画面 |
 | 实时推送 | `web/app.py` | SocketIO 推送结果，预览帧服务端叠加箭头 |
-| 自动下棋与变招 | `src/auto_player.py`、`src/variation.py`、`src/ui_state.py`、`web/app.py` | MuMu IPC/窗口点击、点击前复核、等待对手单步校验；重复局面第 N 次（默认 2，范围 2–10）时过滤 MultiPV 候选并换招，无替代时只暂停自动点击；结算/3D 结算/断线/阻塞弹窗安全暂停 |
+| 自动下棋与规则变招 | `src/auto_player.py`、`src/variation.py`、`src/xiangqi_rules.py`、`src/ui_state.py`、`web/app.py` | MuMu IPC/窗口点击、点击前复核、等待对手单步校验；仅当我方连续将军形成三个完整循环（同一局面出现 4 次，阈值 4–10）时过滤 MultiPV 中继续将军的候选，普通重复和长捉/长杀等复杂棋例不自动改走；无替代时只暂停自动点击；结算/3D 结算/断线/阻塞弹窗安全暂停 |
 
 ### 4. Web 与运维
 
@@ -54,14 +54,14 @@
 | `source_type/source_value` | file/空 | 见使用指南 |
 | `emulator_control_mode` | `window` | `window` 为通用窗口方式；`mumu_ipc` 为 MuMu IPC 增强（需检测通过） |
 | `mumu_install_path/mumu_instance_index` | 空/0 | MuMu 安装根目录（留空自动探测）与多开实例编号 |
-| `variation_enabled` / `variation_threshold` | false / 2 | 变招开关（仅自动下棋）与触发次数（含首次，2–10） |
+| `variation_enabled` / `variation_threshold` | false / 4 | 规则变招开关（仅单方长将，自动下棋）与同一局面出现次数（含首次，4–10） |
 | `enable_tunnel/tunnel_*` | 关闭/ngrok | 可选 |
 
 ## 🧪 验证结果
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | **348 passed** |
+| `python -m pytest` | **350 passed** |
 | `python test_system.py` | **8/8** |
 | GPU provider 实测 | 会话 provider 为 `['CUDAExecutionProvider','CPUExecutionProvider']` |
 | GPU 加速 | CPU 0.216s → GPU 0.028s（约 7.8×），首次推理 11.9s |

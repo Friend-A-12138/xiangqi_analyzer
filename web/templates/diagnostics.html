@@ -82,11 +82,12 @@
                 <p class="mb-1 small">界面保护：{{ diag.ui.label }}
                     {% if diag.ui.blocked %}<span class="badge bg-warning text-dark">暂停中</span>{% else %}<span class="badge bg-success">正常</span>{% endif %}
                     （累计拦截 {{ diag.ui.blocked_frames }} 帧{% if diag.ui.matched %}，来源 {{ diag.ui.matched }}{% endif %}）</p>
-                <p class="mb-1 small">变招：{{ '已开启' if diag.variation.enabled else '已关闭' }}，触发阈值 {{ diag.variation.threshold }}（含首次） ·
+                <p class="mb-1 small">规则变招（仅单方长将）：{{ '已开启' if diag.variation.enabled else '已关闭' }}，判定阈值 {{ diag.variation.threshold }}（同一局面含首次，至少 4 = 3 个完整循环） ·
                     局面记录 {{ diag.variation.positions }} · 重复局面 {{ diag.variation.repeated_positions }}</p>
                 <p class="mb-0 small">变招触发 {{ diag.variation.triggered }} 次 · 选出替代着 {{ diag.variation.alternative_chosen }} 次 ·
                     实际点击 {{ diag.variation.alternative_clicked }} 次 · 无替代暂停 {{ diag.variation.no_alternative }} 次
                     · 悔棋/回退清空历史 {{ diag.variation.history_resets }} 次
+                    {% if diag.variation.last_reason %} · 最近判定 {{ diag.variation.last_reason }}{% endif %}
                     {% if diag.variation.pause_reason %}<span class="text-warning">{{ diag.variation.pause_reason }}</span>{% endif %}</p>
             </div>
         </div>

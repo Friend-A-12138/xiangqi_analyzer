@@ -25,7 +25,7 @@ from .metrics import metrics
 from .side_inference import (AUTO_WINDOW, SideStabilizer,
                              infer_user_side_from_geometry)
 from .xiangqi_notation import move_to_chinese, square_to_rowcol
-from .variation import filter_variation_candidates
+from .variation import filter_long_check_candidates
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -1032,8 +1032,8 @@ class XiangqiAnalyzer:
             return None
 
     def finish_analysis(self, prepared: Dict, think_time: int = 2000,
-                        progress_callback=None, multipv: int = 1,
-                        avoid_moves=None, avoid_fens=None) -> Optional[Dict]:
+                         progress_callback=None, multipv: int = 1,
+                         rule_variation=None) -> Optional[Dict]:
         """在已检测结果上提交引擎并组装最终结果
 
         Args:
@@ -1041,8 +1041,8 @@ class XiangqiAnalyzer:
             think_time: 引擎思考时间（毫秒）
             progress_callback: 引擎渐进输出回调（透传 get_best_move）
             multipv: 自动下棋变招时请求的候选数量；手动分析保持默认 1
-            avoid_moves: 变招触发时当前局面已用过的走法
-            avoid_fens: 变招触发时本局已出现过的局面 FEN
+            rule_variation: 规则变招类型；当前只支持 'long_check'
+                （我方单方长将，需要改走不继续将军的候选）
 
         Returns:
             分析结果字典
@@ -1092,9 +1092,7 @@ class XiangqiAnalyzer:
             original_best = best_move
             selected_score = analysis.get('score')
             variation_info = None
-            variation_requested = (
-                bool(avoid_moves) or bool(avoid_fens)
-                or requested_candidates > 1)
+            variation_requested = rule_variation == 'long_check'
             if variation_requested:
                 candidates = analysis.get('candidates') or []
                 if not candidates and original_best:
@@ -1103,14 +1101,14 @@ class XiangqiAnalyzer:
                         'score': analysis.get('score'),
                         'pv': list(analysis.get('pv') or []),
                     }]
-                allowed, rejected = filter_variation_candidates(
-                    candidates, board, avoid_moves or (), avoid_fens or ())
+                allowed, rejected = filter_long_check_candidates(
+                    candidates, board, prepared.get('player_side'))
                 variation_info = {
                     'triggered': True,
+                    'rule': 'long_check',
                     'alternative_found': bool(allowed),
                     'original_best_move': original_best,
                     'selected_move': allowed[0]['move'] if allowed else None,
-                    'used_moves': list(avoid_moves or ()),
                     'candidate_count': len(candidates),
                     'rejected_candidates': [
                         {key: item.get(key) for key in ('move', 'reason')}
@@ -1122,13 +1120,13 @@ class XiangqiAnalyzer:
                     if allowed[0].get('score') is not None:
                         selected_score = allowed[0]['score']
                     logger.info(
-                        f"🔁 变招：排除重复候选后改用 {best_move}"
+                        f"🔁 规则变招：改走不继续将军的候选 {best_move}"
                         f"（原最佳 {original_best}）")
                 else:
                     best_move = original_best
                     variation_info['reason'] = 'no_alternative'
                     logger.warning(
-                        "变招：没有可替代的走法，本轮暂停自动点击")
+                        "规则变招：没有不继续将军的候选，本轮暂停自动点击")
             notation = None
             if best_move:
                 side = request_side or {'w': 'red', 'b': 'black'}.get(engine_side)

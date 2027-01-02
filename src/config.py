@@ -88,9 +88,9 @@ DEFAULT_CONFIG = {
     'allow_mock_detector': False,
     # 仅模拟器输入：引擎分析完成后自动点击走法起点/终点（默认关闭）
     'auto_play': False,
-    # 自动下棋变招：同一局面第 N 次轮到我方时选替代着（默认关闭）
+    # 规则变招：仅单方长将时自动改走不继续将军的候选（默认关闭）
     'variation_enabled': False,
-    'variation_threshold': 2,
+    'variation_threshold': 4,
     # 仅模拟器输入的控制方式：window=窗口截图+pyautogui（默认、通用）；
     # mumu_ipc=MuMu 外部渲染器增强（仅 MuMu，需先检测通过）
     'emulator_control_mode': 'window',
@@ -162,8 +162,8 @@ FRAME_DIFF_RANGE = (0.0, 10000.0)
 STABLE_FRAME_RANGE = (1, 30)
 MIN_CONFIDENCE_RANGE = (0.0, 1.0)
 
-# 变招触发次数（含首次；第 2 次即换招，可配置 2–10）
-VARIATION_THRESHOLD_RANGE = (2, 10)
+# 单方长将判定：同一局面出现次数（含首次，至少 4 次 = 3 个完整循环）
+VARIATION_THRESHOLD_RANGE = (4, 10)
 
 
 def config_path() -> Path:

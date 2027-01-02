@@ -7,14 +7,17 @@ import pytest
 import src.chess_analyzer as analyzer_module
 import web.app as webapp
 from src.auto_player import (EmulatorAutoPlayer, board_after_move,
-                             board_to_fen, expected_fen_after_move)
+                             board_to_fen)
 from src.chess_analyzer import (PikafishEngine, XiangqiAnalyzer,
                                 parse_uci_info)
 from src.config import default_config, normalize_config
 from src.variation import (VariationTracker,
-                           filter_variation_candidates)
+                           filter_long_check_candidates)
+from src.xiangqi_rules import is_in_check
 
 FEN_START = 'rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR'
+LONG_CHECK_A = '4k4/3R5/9/9/9/9/9/9/9/5K3'
+LONG_CHECK_B = '3k5/4R4/9/9/9/9/9/9/9/5K3'
 
 
 def _expand(fen):
@@ -46,54 +49,71 @@ def _arrow():
     }
 
 
-def test_variation_tracker_repeat_count_includes_first_and_resets():
-    """连续稳定帧不重复计数；同一局面第 2 次到达才触发，阈值 3 时第 3 次。"""
-    tracker = VariationTracker(threshold=2)
-    assert tracker.mark_initial_arrival() is True
-    initial = _expand(FEN_START)
-    fen = board_to_fen(initial)
+def test_is_in_check_rook_cannon_horse_and_pawn():
+    """长将规则依赖的将军判断覆盖车/炮/马/兵的基本攻击方式。"""
+    rook_check = _expand(
+        '4k4/4R4/9/9/9/9/9/9/9/5K3')
+    assert is_in_check(rook_check, 'black') is True
+    assert is_in_check(rook_check, 'red') is False
 
-    first = tracker.begin_position(fen, 'red', board=initial)
-    assert first.occurrence == 1 and first.new_arrival is True
-    assert first.should_vary is False
-    same_frame = tracker.begin_position(fen, 'red', board=initial)
-    assert same_frame.occurrence == 1 and same_frame.new_arrival is False
-    # 同一局初始局面连续出现不会反复清空历史
-    assert tracker.mark_initial_arrival() is False
-    assert tracker.snapshot()['positions'] == 1
+    cannon_check = _expand(
+        '4k4/4r4/4C4/9/9/9/9/9/9/5K3')
+    assert is_in_check(cannon_check, 'black') is True
 
-    tracker.record_move(fen, 'red', 'h2e2', initial)
-    board_after = board_after_move(initial, 'h2e2')
-    after_h2e2 = board_to_fen(board_after)
-    # 先经过另一个决策局面（真实循环至少 4 步），再回到初始局面
-    tracker.begin_position(after_h2e2, 'red', board=board_after)
-    second = tracker.begin_position(fen, 'red', board=initial)
-    assert second.occurrence == 2 and second.new_arrival is True
-    assert second.should_vary is True
-    assert second.used_moves == ('h2e2',)
-    outcome = expected_fen_after_move(initial, 'h2e2')
-    assert outcome in second.visited_fens
+    horse_check = _expand(
+        '4k4/2N6/9/9/9/9/9/9/9/5K3')
+    assert is_in_check(horse_check, 'black') is True
 
-    third_tracker = VariationTracker(threshold=3)
-    third_tracker.begin_position(fen, 'red', board=initial)
-    third_tracker.record_move(fen, 'red', 'h2e2', initial)
-    third_tracker.begin_position(after_h2e2, 'red', board=board_after)
-    assert third_tracker.begin_position(
-        fen, 'red', board=initial).should_vary is False
-    third_tracker.record_move(fen, 'red', 'b2e2', initial)
-    third_tracker.begin_position(after_h2e2, 'red', board=board_after)
-    third = third_tracker.begin_position(fen, 'red', board=initial)
-    assert third.occurrence == 3
-    assert third.should_vary is True
+    pawn_check = _expand(
+        '4k4/4P4/9/9/9/9/9/9/9/5K3')
+    assert is_in_check(pawn_check, 'black') is True
 
-    # 已走过一步后再次检测到初始局面（新局）才会清空历史
+
+def test_is_in_check_initial_position_and_facing_kings():
+    inner = _expand(FEN_START)
+    assert is_in_check(inner, 'red') is False
+    assert is_in_check(inner, 'black') is False
+
+    facing = _expand('4k4/9/9/9/9/9/9/9/9/4K4')
+    assert is_in_check(facing, 'red') is True
+    assert is_in_check(facing, 'black') is True
+
+
+def test_long_check_requires_three_complete_cycles():
+    """单方长将必须形成三个完整循环才触发规则变招。"""
+    tracker = VariationTracker()  # 默认同一局面 4 次（含首次）
+    assert tracker.threshold == 4
+    a = _expand(LONG_CHECK_A)
+    b = _expand(LONG_CHECK_B)
+    boards = [a, b]
+    moves = ['d8e8', 'e8d8']
+    for index in range(6):
+        board = boards[index % 2]
+        fen = board_to_fen(board)
+        plan = tracker.begin_position(fen, 'red', board=board)
+        expected_occurrence = index // 2 + 1
+        assert plan.occurrence == expected_occurrence
+        assert plan.new_arrival is True
+        assert plan.should_vary is False
+        assert tracker.record_move(
+            fen, 'red', moves[index % 2], board) is True
+
+    final = tracker.begin_position(
+        board_to_fen(a), 'red', board=a)
+    assert final.occurrence == 4
+    assert final.should_vary is True
+    assert final.reason == 'long_check'
+    assert final.cycle_length == 2
+    assert tracker.snapshot()['repeated_positions'] == 2
+
+    # 新局初始局面会清空历史
     assert tracker.mark_initial_arrival() is True
     assert tracker.snapshot()['positions'] == 0
 
 
 def test_variation_tracker_clears_history_when_browsing_back_to_last_decision():
     """回到上一次决策局面视为悔棋：清空局面历史并从该局面重新计数。"""
-    tracker = VariationTracker(threshold=2)
+    tracker = VariationTracker(threshold=4)
     initial = _expand(FEN_START)
     fen_a = board_to_fen(initial)
     tracker.begin_position(fen_a, 'red', board=initial)
@@ -114,44 +134,53 @@ def test_variation_tracker_clears_history_when_browsing_back_to_last_decision():
     assert snapshot['undo_resets'] == 1
 
 
-def test_variation_covers_longer_our_turn_cycles():
-    """我们的决策局面经过 2/4/6 个不同局面后回到同一点，第 2 次到达即触发。"""
+def test_generic_repetition_cycles_do_not_force_variation():
+    """普通循环（未证明我方单方长将）即使多次重复也不自动变招。"""
     for cycle_length in (2, 4, 6):
-        tracker = VariationTracker(threshold=2)
+        tracker = VariationTracker()
         positions = [f'cycle-{index}' for index in range(cycle_length)]
-        for index, fen in enumerate(positions):
-            plan = tracker.begin_position(fen, 'red')
-            assert plan.occurrence == 1
-            assert plan.should_vary is False
-            tracker.record_move(fen, 'red', f'move{index}')
+        for _ in range(3):
+            for index, fen in enumerate(positions):
+                plan = tracker.begin_position(fen, 'red')
+                assert plan.should_vary is False
+                tracker.record_move(fen, 'red', f'move{index}')
         back = tracker.begin_position(positions[0], 'red')
-        assert back.occurrence == 2
-        assert back.should_vary is True
-        assert back.used_moves == ('move0',)
+        assert back.occurrence == 4
+        assert back.should_vary is False
+        assert back.reason == 'not_long_check'
 
 
-def test_filter_variation_candidates_rejects_used_repeated_and_invalid():
-    """候选过滤：已用走法、走子后回到已出现局面、无法计算的走法均排除。"""
-    initial = _expand(FEN_START)
-    after_h2e2 = board_after_move(initial, 'h2e2')
+def test_filter_long_check_candidates_only_rejects_continuing_check():
+    """长将变招只排除继续将军的候选；不再按历史已用/历史局面过滤。"""
+    board = _expand(LONG_CHECK_A)
     candidates = [
-        {'move': 'h2e2', 'score': 0.5},
-        {'move': 'b2e2', 'score': 0.4},
+        {'move': 'd8e8', 'score': 0.5},   # 继续将军
+        {'move': 'd8c8', 'score': 0.4},   # 不将军
         {'move': 'bad', 'score': 0.1},
     ]
-    allowed, rejected = filter_variation_candidates(
-        candidates, initial, avoid_moves={'h2e2'},
-        avoid_fens={board_to_fen(after_h2e2)})
-    assert [item['move'] for item in allowed] == ['b2e2']
+    allowed, rejected = filter_long_check_candidates(
+        candidates, board, 'red')
+    assert [item['move'] for item in allowed] == ['d8c8']
     reasons = {item['move']: item['reason'] for item in rejected}
-    assert reasons['h2e2'] == 'used_move'
+    assert reasons['d8e8'] == 'continues_check'
     assert reasons['bad'] == 'invalid_move'
 
-    outcome = expected_fen_after_move(initial, 'h2e2')
-    allowed, rejected = filter_variation_candidates(
-        [{'move': 'h2e2', 'score': 0.5}], initial, avoid_fens={outcome})
+    # 不将军的候选即使曾是历史局面的一部分也不会被排除。
+    allowed, rejected = filter_long_check_candidates(
+        [{'move': 'd8c8', 'score': 0.1}], board, 'red')
+    assert [item['move'] for item in allowed] == ['d8c8']
+    assert rejected == []
+
+    # 必胜将杀属于立即结束对局，不应被长将过滤排除。
+    allowed, rejected = filter_long_check_candidates(
+        [{'move': 'd8e8', 'score': 'MateIn1'}], board, 'red')
+    assert [item['move'] for item in allowed] == ['d8e8']
+    assert rejected == []
+
+    allowed, rejected = filter_long_check_candidates(
+        [{'move': 'd8e8', 'score': 0.5}], None, 'red')
     assert allowed == []
-    assert rejected[0]['reason'] == 'repeated_position'
+    assert rejected[0]['reason'] == 'missing_board'
 
 
 def _fake_engine(reply):
@@ -175,45 +204,44 @@ def _finish_with(reply, prepared, **kwargs):
 
 
 def test_finish_analysis_variation_only_when_requested_keeps_manual_best():
-    """手动分析（默认参数）仍用引擎最佳着；变招请求时过滤并换招。"""
-    initial = _expand(FEN_START)
-    prepared = _prepared(initial)
+    """手动分析仍用引擎最佳着；只有长将规则请求时才改走非将军候选。"""
+    board = _expand(LONG_CHECK_A)
+    prepared = _prepared(board)
     reply = {
-        'best_move': 'h2e2', 'score': 0.5,
-        'pv': ['h2e2', 'h9g7'],
+        'best_move': 'd8e8', 'score': 0.5,
+        'pv': ['d8e8', 'e9d9'],
         'candidates': [
-            {'move': 'h2e2', 'score': 0.5, 'pv': ['h2e2']},
-            {'move': 'b2e2', 'score': 0.4, 'pv': ['b2e2']},
+            {'move': 'd8e8', 'score': 0.5, 'pv': ['d8e8']},
+            {'move': 'd8c8', 'score': 0.4, 'pv': ['d8c8']},
         ],
     }
     manual, calls = _finish_with(reply, prepared)
-    assert manual['best_move'] == 'h2e2'
+    assert manual['best_move'] == 'd8e8'
     assert 'variation' not in manual
     assert 'multipv' not in calls[0]
 
     varied, calls = _finish_with(
-        reply, prepared, multipv=4, avoid_moves=['h2e2'],
-        avoid_fens=[board_to_fen(initial),
-                    expected_fen_after_move(initial, 'h2e2')])
+        reply, prepared, multipv=4, rule_variation='long_check')
     assert calls[0]['multipv'] == 4
-    assert varied['best_move'] == 'b2e2'
+    assert varied['best_move'] == 'd8c8'
     assert varied['variation']['alternative_found'] is True
-    assert varied['variation']['original_best_move'] == 'h2e2'
+    assert varied['variation']['original_best_move'] == 'd8e8'
+    assert varied['variation']['rule'] == 'long_check'
 
 
 def test_finish_analysis_variation_without_alternative_marks_autoplay_pause():
-    """所有候选都会被排除时保留最佳着（供展示），但标记无替代走法。"""
-    initial = _expand(FEN_START)
-    prepared = _prepared(initial)
+    """MultiPV 候选全部继续将军时保留最佳着展示，但标记无替代走法。"""
+    board = _expand(LONG_CHECK_A)
+    prepared = _prepared(board)
     reply = {
-        'best_move': 'h2e2', 'score': 0.5,
-        'candidates': [{'move': 'h2e2', 'score': 0.5},
-                       {'move': 'b2e2', 'score': 0.4}],
+        'best_move': 'd8e8', 'score': 0.5,
+        'candidates': [{'move': 'd8e8', 'score': 0.5},
+                       {'move': 'd8d9', 'score': 0.4}],
     }
     result, _ = _finish_with(
         reply, prepared, multipv=4,
-        avoid_moves=['h2e2', 'b2e2'], avoid_fens=[])
-    assert result['best_move'] == 'h2e2'
+        rule_variation='long_check')
+    assert result['best_move'] == 'd8e8'
     assert result['variation']['alternative_found'] is False
     assert result['variation']['reason'] == 'no_alternative'
 
@@ -315,38 +343,42 @@ def test_engine_requests_and_parses_multipv(tmp_path, monkeypatch):
 def test_variation_config_defaults_and_clamping():
     config = default_config()
     assert config['variation_enabled'] is False
-    assert config['variation_threshold'] == 2
+    assert config['variation_threshold'] == 4
     normalized = normalize_config({
         'variation_enabled': 'true', 'variation_threshold': 99})
     assert normalized['variation_enabled'] is True
     assert normalized['variation_threshold'] == 10
     assert normalize_config({'variation_threshold': 1})[
-        'variation_threshold'] == 2
+        'variation_threshold'] == 4
+    assert normalize_config({'variation_threshold': 3})[
+        'variation_threshold'] == 4
 
 
 def test_settings_page_exposes_variation_controls_and_saves(tmp_path):
-    """设置页可开关变招、配置 2–10 阈值，并通过 /api/config 持久化。"""
+    """设置页可开关规则变招、配置 4–10 阈值，并通过 /api/config 持久化。"""
     _setup_variation_web(tmp_path, variation_enabled=False,
-                         variation_threshold=2)
+                         variation_threshold=4)
     client = webapp.app.test_client()
     client.post('/login', data={'username': 'admin', 'password': 'admin123'})
     page = client.get('/settings').get_data(as_text=True)
     assert 'variation-enabled' in page
     assert 'variation-threshold' in page
     assert '手动分析仍显示最佳着' in page
+    assert '单方长将' in page
+    assert 'min="4"' in page
 
     response = client.post('/api/config', json={
         'variation_enabled': True,
-        'variation_threshold': 3,
+        'variation_threshold': 5,
     })
     body = response.get_json()
     assert response.status_code == 200
     assert body['success'] is True
     assert webapp.analysis_config['variation_enabled'] is True
-    assert webapp.analysis_config['variation_threshold'] == 3
+    assert webapp.analysis_config['variation_threshold'] == 5
     page = client.get('/settings').get_data(as_text=True)
     assert 'checked' in page
-    assert 'value="3"' in page
+    assert 'value="5"' in page
 
 
 class _StopLoop(Exception):
@@ -381,7 +413,7 @@ def _setup_variation_web(tmp_path, **overrides):
         'source_value': 'MuMu',
         'auto_play': True,
         'variation_enabled': True,
-        'variation_threshold': 2,
+        'variation_threshold': 4,
         'emulator_control_mode': 'window',
         'analysis_interval': 1,
         'think_time': 100,
@@ -404,22 +436,16 @@ def _setup_variation_web(tmp_path, **overrides):
     _FakeEmulator.index = 0
 
 
-def _cycle_boards():
-    a = _expand(FEN_START)
-    b = board_after_move(a, 'h2e2')
-    c = board_after_move(b, 'h9g7')
-    d = board_after_move(c, 'e2h2')
-    return a, b, c, d
-
-
-def test_analysis_loop_triggers_variation_on_second_occurrence(
+def test_analysis_loop_triggers_rule_variation_after_three_long_check_cycles(
         tmp_path, monkeypatch):
-    """自动下棋 4 步循环回到同一局面：第 2 次请求多候选，排除上一步并点击替代着。"""
+    """自动下棋长将循环三次：第 4 次到达同一局面才请求非将军候选。"""
     _setup_variation_web(tmp_path)
-    a, b, c, d = _cycle_boards()
+    a = _expand(LONG_CHECK_A)
+    b = _expand(LONG_CHECK_B)
+    boards = [a, b]
+    sequence = [0, 1, 0, 1, 0, 1, 0]
     frames = []
-    boards = [a, c, d, a, a]
-    for index in range(len(boards)):
+    for index in range(len(sequence)):
         frame = np.zeros((240, 320, 3), dtype=np.uint8)
         frame[0, 0] = (index + 1, index + 1, index + 1)
         frames.append(frame)
@@ -439,16 +465,17 @@ def test_analysis_loop_triggers_variation_on_second_occurrence(
         def prepare_analysis(self, frame):
             index = int(frame[0, 0, 0]) - 1
             self.prepare_calls += 1
-            return _prepared(boards[index])
+            return _prepared(boards[sequence[index]])
 
         def finish_analysis(self, prepared, think_time=2000,
                             progress_callback=None, **kwargs):
             self.finish_calls.append(dict(kwargs))
             result = dict(prepared)
-            is_variation = 'multipv' in kwargs
+            is_variation = kwargs.get('rule_variation') == 'long_check'
+            original_best = ('d8e8' if prepared['fen'] == board_to_fen(a)
+                             else 'e8d8')
             result.update({
-                'best_move': 'b2e2' if is_variation else (
-                    'e2h2' if prepared['fen'] == board_to_fen(c) else 'h2e2'),
+                'best_move': 'd8c8' if is_variation else original_best,
                 'score': 0.4,
                 'arrow': _arrow(),
                 'timings': {'detect': 0.01, 'recognize': 0.01, 'engine': 0.01},
@@ -456,9 +483,10 @@ def test_analysis_loop_triggers_variation_on_second_occurrence(
             if is_variation:
                 result['variation'] = {
                     'triggered': True,
+                    'rule': 'long_check',
                     'alternative_found': True,
-                    'original_best_move': 'h2e2',
-                    'selected_move': 'b2e2',
+                    'original_best_move': original_best,
+                    'selected_move': 'd8c8',
                 }
             return result
 
@@ -473,7 +501,7 @@ def test_analysis_loop_triggers_variation_on_second_occurrence(
 
     def stop_sleep(seconds):
         sleeps.append(seconds)
-        if len(sleeps) >= 5:
+        if len(sleeps) >= len(sequence):
             raise _StopLoop()
 
     monkeypatch.setattr(webapp.time, 'sleep', stop_sleep)
@@ -485,24 +513,24 @@ def test_analysis_loop_triggers_variation_on_second_occurrence(
         webapp.running = False
         webapp.analyzer = None
 
-    assert analyzer.prepare_calls == 5
-    assert len(analyzer.finish_calls) == 3
+    assert analyzer.prepare_calls == 7
+    assert len(analyzer.finish_calls) == 7
     for index, kwargs in enumerate(analyzer.finish_calls):
-        if index == 2:
+        if index == 6:
             assert kwargs['multipv'] == 4
-            assert 'h2e2' in kwargs['avoid_moves']
-            assert board_to_fen(a) in kwargs['avoid_fens']
+            assert kwargs['rule_variation'] == 'long_check'
         else:
             assert 'multipv' not in kwargs
-    # 第一次 A 点击 h2e2；C 点击 e2h2；回到 A 时变招点击 b2e2
-    assert clicks == [(110, 220), (130, 240)] * 3
+            assert 'rule_variation' not in kwargs
+    assert len(clicks) == 14
     counters = webapp.metrics.snapshot()['counters']
     assert counters['variation_triggered'] == 1
     assert counters['variation_alternative_chosen'] == 1
     assert counters['variation_clicked'] == 1
     assert counters.get('variation_no_alternative', 0) == 0
     assert webapp.variation_tracker.snapshot()['positions'] == 2
-    assert webapp.variation_tracker.snapshot()['repeated_positions'] == 1
+    assert webapp.variation_tracker.snapshot()['max_occurrence'] == 4
+    assert webapp.variation_tracker.snapshot()['repeated_positions'] == 2
     assert webapp.variation_tracker.snapshot()['used_moves'] == 3
     assert webapp.variation_pause_reason == ''
 

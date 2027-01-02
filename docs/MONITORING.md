@@ -79,10 +79,10 @@ python scripts/monitor/monitor.py --duration 120 --interval 2
 | `auto_transient_rejected` | 等待对手时被拒绝的过渡/误识别局面数 |
 | `auto_stale_result_discarded` | 搜索完成、点击前复核发现局面已变化并丢弃的推荐数 |
 | `ui_guard_blocked` | 被界面保护拦截、未送引擎/点击的帧数 |
-| `variation_triggered` | 触发变招、请求引擎多候选的次数 |
-| `variation_alternative_chosen` | 变招候选过滤后选出替代着的结果数 |
-| `variation_clicked` | 自动下棋实际点击了变招替代着的次数 |
-| `variation_no_alternative` | 变招触发但没有替代着、暂停自动点击的次数 |
+| `variation_triggered` | 检测到我方单方长将形成三个完整循环（同一局面出现 4 次）、请求引擎非将军候选的次数；普通重复局面不计 |
+| `variation_alternative_chosen` | 长将规则变招过滤后选出非将军候选（或必胜将杀候选）的结果数 |
+| `variation_clicked` | 自动下棋实际点击了长将规则变招替代着的次数 |
+| `variation_no_alternative` | 长将规则变招触发但没有不继续将军的候选、暂停自动点击的次数 |
 | `variation_history_reset` | 检测到回到上一次决策局面（悔棋/回退）而清空局面历史的次数 |
 
 ### RTMP 采集

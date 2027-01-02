@@ -14,7 +14,7 @@
   "allow_mock_detector": false,
   "auto_play": false,
   "variation_enabled": false,
-  "variation_threshold": 2,
+  "variation_threshold": 4,
   "emulator_control_mode": "window",
   "mumu_install_path": "",
   "mumu_instance_index": 0,

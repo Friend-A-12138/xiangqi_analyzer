@@ -26,7 +26,8 @@ xiangqi_analyzer/
 │   ├── stream_processor.py       # RTMP/屏幕/模拟器截图
 │   ├── mumu_ipc.py               # 可选 MuMu IPC 增强控制（外部渲染器截图/触控、前置检测）
 │   ├── ui_state.py               # 结算/3D 结算/断线/阻塞弹窗识别
-│   ├── variation.py              # 自动下棋重复局面历史、变招候选过滤
+│   ├── variation.py              # 自动下棋局面历史、单方长将循环判定与规则变招候选过滤
+│   ├── xiangqi_rules.py          # 将/帅被将军判断（规则变招用）
 │   ├── monitoring.py             # 监控/回放共用计数与成功率汇总
 │   └── tunnel_service.py         # ngrok/frp 内网穿透
 │
@@ -91,7 +92,7 @@ xiangqi_analyzer/
 
 ## 🧪 测试结构
 
-- `tests/`：pytest 套件（当前收集 348 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制 10 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
+- `tests/`：pytest 套件（当前收集 350 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制 10 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
 - `test_system.py`：独立系统冒烟（模块、目录/文件、类与路由、依赖版本，共 8 项）。
 - `tests/test_debug.py`、`tests/test_pikafish.py`：脚本式调试/真实引擎检查，默认被 `pytest.ini` 排除，需手动运行。
 - 完整测试策略、测试方案、测试点、10 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。
