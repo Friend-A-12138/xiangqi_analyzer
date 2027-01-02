@@ -134,6 +134,22 @@
                                     仅模拟器模式生效：先点击走法起点，再点击目标点。窗口鼠标方式需要窗口可见且不被遮挡；MuMu IPC 方式通过模拟器内触控完成点击。己方走子后会等待对手走子再继续。
                                 </div>
                             </div>
+                            <div class="form-check mt-2">
+                                <input class="form-check-input" type="checkbox" id="variation-enabled"
+                                       {% if config.variation_enabled %}checked{% endif %}>
+                                <label class="form-check-label" for="variation-enabled">同一局面重复出现时自动变招（仅自动下棋）</label>
+                                <div class="form-text">
+                                    默认关闭。开启后同一局面第 N 次轮到我方时改选不重复的替代走法；没有替代走法时只暂停自动点击，分析继续。手动分析仍显示最佳着。
+                                </div>
+                            </div>
+                            <div class="mb-3 mt-2">
+                                <label for="variation-threshold" class="form-label">变招触发次数（含首次）</label>
+                                <input type="number" class="form-control" id="variation-threshold"
+                                       min="2" max="10" value="{{ config.variation_threshold }}">
+                                <div class="form-text">
+                                    默认 2：同一局面第 2 次轮到我方时变招；可配置 2–10。
+                                </div>
+                            </div>
                         </div>
                         
                         <div class="mb-3" id="screen-config" style="display: none;">
@@ -808,6 +824,8 @@ function saveSettings(event) {
         source_value: sourceValue,
         source_values: sourceValues,
         auto_play: document.getElementById('auto-play').checked,
+        variation_enabled: document.getElementById('variation-enabled').checked,
+        variation_threshold: parseInt(document.getElementById('variation-threshold').value) || 2,
         emulator_control_mode: emulatorControlMode,
         mumu_install_path: document.getElementById('mumu-install-path').value.trim(),
         mumu_instance_index: parseInt(document.getElementById('mumu-instance-index').value) || 0,

@@ -43,9 +43,12 @@
 | 走法箭头 | `src/board_render.py` | 棋盘比例固定箭头，可投影回原图 |
 | 显示朝向 | `src/board_view.py` | 执红红在下、执黑黑在下，坐标同步旋转 |
 | 引擎交互 | `src/chess_analyzer.py` | UCI、Threads/Hash、走子方、崩溃重启 |
+| 自动下棋与界面保护 | `src/auto_player.py`、`src/ui_state.py`、`web/app.py` | 模拟器自动点击、提交/点击前复核、结果页/3D 结算/断线/阻塞弹窗安全暂停 |
+| 变招 | `src/variation.py`、`src/chess_analyzer.py` | 整局局面历史、重复局面第 N 次（默认 2）多候选替代着；手动分析仍显示最佳着 |
 | 帧差分 | `src/frame_diff.py` | 灰度均方差阈值，跳过无变化画面 |
 | Web 与实时推送 | `web/app.py` | Flask + SocketIO，含批量与用户管理 |
 | 内网穿透 | `src/tunnel_service.py` | ngrok / frp，Web 启停 |
+| 监控与回放口径 | `src/monitoring.py`、`scripts/monitor/monitor.py` | 检测成功率、拒识/闸门/引擎/RTMP/变招指标与 JSON/CSV 报告 |
 
 ## 📊 数据流
 
@@ -57,7 +60,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| pytest | 302 个用例全部通过 |
+| pytest | 326 个用例全部通过 |
 | 系统测试 | `python test_system.py` 8/8 |
 | 单图检测 CPU | 0.216 s（demo002，476×448，预热后中位数） |
 | 单图检测 GPU | 0.028 s（RTX 5060 Ti，onnxruntime-gpu 1.32.0，约 7.8×） |
@@ -80,12 +83,15 @@
 - 引擎 Threads/Hash、走子方、崩溃重启
 - 帧差分跳过、用户管理、内网穿透 Web 化
 - 配置中心与 Web 设置持久化
+- 模拟器自动下棋（窗口/MuMu IPC）、点击前复核、对局界面保护
+- 自动下棋变招（默认关闭，阈值默认 2，MultiPV 候选过滤）
+- 监控脚本与统一指标（检测成功率、RTMP/引擎计数、JSON/CSV）
 
 ## ⏳ 规划中
 
 - 角色/权限分级（当前所有登录用户权限相同）
 - 历史记录 / 棋谱数据库
-- 多引擎支持、语音播报、移动端
+- 多引擎支持、移动端
 - 会话与用户数据的外部持久化（当前会话在内存）
 
 ## 📄 许可证

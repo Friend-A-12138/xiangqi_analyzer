@@ -35,6 +35,7 @@
 - `docs/PROJECT_OVERVIEW.md`：架构总览
 - `docs/IMPLEMENTATION_SUMMARY.md`：实现总结
 - `docs/DELIVERY.md`：本文件
+- `docs/MONITORING.md`：监控脚本、指标定义与统计口径
 - `docs/GIT_SUBMODULE_GUIDE.md`：子模块通用指南
 
 ## 🚀 部署步骤
@@ -60,7 +61,7 @@ python main.py
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | 302 passed |
+| `python -m pytest` | 326 passed |
 | `python test_system.py` | 8/8 |
 | 单图端到端（真实检测器 + 真实 Pikafish） | FEN/中文记谱/箭头/图像均正常 |
 | GPU 检测 | provider 为 CUDA，0.028s（CPU 0.216s） |

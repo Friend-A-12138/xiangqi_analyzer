@@ -85,7 +85,7 @@ Windows 也可以双击 `start.bat`，Linux/macOS 用 `./start.sh`。
 # 系统完整性
 python test_system.py
 
-# 单元测试（302 个）
+# 单元测试（326 个）
 python -m pytest
 
 # 引擎自检

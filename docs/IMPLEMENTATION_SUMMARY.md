@@ -28,6 +28,7 @@
 | 走子方 | 配置 `player_side` | 传给引擎（red→红方走子、black→黑方走子）；`auto` 按原图红帅/黑将的上下位置推断用户方，连续 3 帧一致才切换 |
 | 帧差分 | `src/frame_diff.py` | 160×120 灰度签名 + MSE 阈值，跳过无变化画面 |
 | 实时推送 | `web/app.py` | SocketIO 推送结果，预览帧服务端叠加箭头 |
+| 自动下棋与变招 | `src/auto_player.py`、`src/variation.py`、`src/ui_state.py`、`web/app.py` | MuMu IPC/窗口点击、点击前复核、等待对手单步校验；重复局面第 N 次（默认 2，范围 2–10）时过滤 MultiPV 候选并换招，无替代时只暂停自动点击；结算/3D 结算/断线/阻塞弹窗安全暂停 |
 
 ### 4. Web 与运维
 
@@ -37,6 +38,7 @@
 | 批量分析 | 一次最多 10 张，单张失败不中断 |
 | 内网穿透 | ngrok/frp，Web 端配置与启停，状态展示 |
 | 配置中心 | `config/config.json` 读写、校验、命令行覆盖 |
+| 监控脚本 | `scripts/monitor/monitor.py` 采样 `/api/diagnostics`，输出检测成功率等指标、JSON/CSV；`src/monitoring.py` 与离线回放共用口径 |
 
 ## ⚙️ 配置项一览
 
@@ -52,13 +54,14 @@
 | `source_type/source_value` | file/空 | 见使用指南 |
 | `emulator_control_mode` | `window` | `window` 为通用窗口方式；`mumu_ipc` 为 MuMu IPC 增强（需检测通过） |
 | `mumu_install_path/mumu_instance_index` | 空/0 | MuMu 安装根目录（留空自动探测）与多开实例编号 |
+| `variation_enabled` / `variation_threshold` | false / 2 | 变招开关（仅自动下棋）与触发次数（含首次，2–10） |
 | `enable_tunnel/tunnel_*` | 关闭/ngrok | 可选 |
 
 ## 🧪 验证结果
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | **302 passed** |
+| `python -m pytest` | **326 passed** |
 | `python test_system.py` | **8/8** |
 | GPU provider 实测 | 会话 provider 为 `['CUDAExecutionProvider','CPUExecutionProvider']` |
 | GPU 加速 | CPU 0.216s → GPU 0.028s（约 7.8×），首次推理 11.9s |
@@ -74,3 +77,4 @@
 - 同列超过 5 个同种棋子属于规则外，记谱返回原因而非猜测；
 - 会话保存在内存，重启后需重新登录（账号本身持久化）；
 - 角色权限未分级，所有登录用户权限相同。
+- 界面识别使用内置截图模板 + 通用居中面板检测；未覆盖的外观/按钮需补充 `assets/ui_templates/blocking_*.png` 或依赖通用检测；真实 RTMP 录制、失败帧和眼镜视角识别率排查仍待 issue #2 T04。

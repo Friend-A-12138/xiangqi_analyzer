@@ -38,6 +38,8 @@ from src.voice_output import build_voice_text
 from src.auto_player import (EmulatorAutoPlayer, board_after_move,
                              board_to_fen, is_initial_position,
                              is_opponent_reply)
+from src.ui_state import UiState, UiStateDetector
+from src.variation import VariationTracker, DEFAULT_VARIATION_MULTIPV
 from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
                           check_mumu_ipc)
 from src.stable_gate import StableFrameGate
@@ -89,6 +91,12 @@ auto_player = EmulatorAutoPlayer()
 auto_play_expected_fen = None   # 自动下棋点击后预期到达的局面（识别己方走子是否生效）
 auto_play_expected_board = None  # 上述预期局面的棋盘数组（校验对手单步回应）
 auto_play_expected_side = None   # 上述预期局面下我方的实际执子
+ui_state_detector = None         # 结算/结果页、3D 结算、断线与阻塞界面识别器
+ui_state = 'playing'             # 当前界面状态（playing/result/settlement/disconnect/blocking）
+ui_state_label = '对局中'        # 当前界面状态的中文说明
+ui_state_matched = None          # 命中的模板文件名或 overlay
+variation_tracker = VariationTracker()
+variation_pause_reason = ''      # 变招没有替代走法时的自动点击暂停说明
 
 # 内网穿透管理器与实际监听端口（用于 ngrok/frp 转发）
 tunnel_manager = None
@@ -746,6 +754,8 @@ def _diagnostics_snapshot() -> dict:
         'metrics': snapshot,
         'frame_diff': frame_diff,
         'gate': gate,
+        'ui': _ui_state_payload(),
+        'variation': _variation_payload(),
         'provider': provider,
         'warmup': get_warmup_state(),
         'player_side': analysis_config.get('player_side', 'red'),
@@ -808,7 +818,9 @@ def get_status():
             'enabled': analysis_config['enable_tunnel'],
             'type': analysis_config['tunnel_type'],
             'status': tunnel_manager.get_status() if tunnel_manager else {'running': False}
-        }
+        },
+        'ui_state': _ui_state_payload(),
+        'auto_play_paused_reason': variation_pause_reason,
     })
 
 @app.route('/api/windows')
@@ -1075,6 +1087,8 @@ def update_config():
         auto_play_expected_fen = None
         auto_play_expected_board = None
         auto_play_expected_side = None
+        _reset_ui_state()
+        _reset_variation_state()
         frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
         _analyzer_rebuild_error = None
         analysis_run_id += 1
@@ -1139,6 +1153,8 @@ def start_analysis():
         auto_play_expected_fen = None
         auto_play_expected_board = None
         auto_play_expected_side = None
+        _reset_ui_state()
+        _reset_variation_state()
         frame_gate.reset()
         
         # 启动捕获线程
@@ -1181,6 +1197,8 @@ def stop_analysis():
     auto_play_expected_fen = None
     auto_play_expected_board = None
     auto_play_expected_side = None
+    _reset_ui_state()
+    _reset_variation_state()
     frame_gate.reset()
     _release_capture_sources()
     logger.info("分析已停止")
@@ -1329,7 +1347,9 @@ def handle_connect():
         return False  # 拒绝连接
     
     logger.info(f"客户端已连接: {request.sid}")
-    emit('status', {'running': running, 'config': analysis_config})
+    emit('status', {'running': running, 'config': analysis_config,
+                    'ui_state': _ui_state_payload(),
+                    'auto_play_paused_reason': variation_pause_reason})
 
 @socketio.on('disconnect')
 def handle_disconnect():
@@ -1338,7 +1358,7 @@ def handle_disconnect():
 
 # 后台线程
 # 分析循环里由 Web 层计时的阶段；detect/recognize/engine 由分析器内部计时并写入 metrics
-_WEB_TIMING_STAGES = ('capture', 'diff', 'render', 'auto_verify',
+_WEB_TIMING_STAGES = ('capture', 'ui_guard', 'diff', 'render', 'auto_verify',
                       'auto_play', 'total')
 
 
@@ -1368,6 +1388,111 @@ def _record_round_timings(timings: dict) -> None:
     parts = ' '.join(f"{name}={value * 1000:.1f}ms" for name, value in timings.items())
     if parts:
         logger.info(f"⏱ 分段耗时: {parts}")
+
+
+def _ui_state_payload() -> dict:
+    """供诊断接口、状态接口和前端显示的界面保护状态。"""
+    return {
+        'state': ui_state,
+        'label': ui_state_label,
+        'blocked': ui_state != 'playing',
+        'matched': ui_state_matched,
+        'blocked_frames': metrics.get('ui_guard_blocked'),
+    }
+
+
+def _reset_ui_state() -> None:
+    """停止/重新开始/重建时回到对局中状态。"""
+    global ui_state, ui_state_label, ui_state_matched
+    previous = ui_state
+    ui_state = 'playing'
+    ui_state_label = '对局中'
+    ui_state_matched = None
+    if previous != 'playing':
+        try:
+            socketio.emit('ui_state', _ui_state_payload())
+        except Exception:
+            pass
+
+
+def _get_ui_state_detector() -> UiStateDetector:
+    global ui_state_detector
+    if ui_state_detector is None:
+        ui_state_detector = UiStateDetector()
+    return ui_state_detector
+
+
+def _update_ui_state(frame) -> UiState:
+    """识别当前帧界面状态，并在状态变化时日志/SocketIO 通知。"""
+    global ui_state, ui_state_label, ui_state_matched
+    try:
+        result = _get_ui_state_detector().detect(frame)
+    except Exception as exc:
+        logger.debug(f"界面状态识别失败: {exc}")
+        result = UiState()
+    previous = ui_state
+    ui_state = result.state
+    ui_state_label = result.label
+    ui_state_matched = result.matched
+    if result.state != previous:
+        if result.blocked:
+            logger.info(
+                f"界面保护：识别到{result.label}（置信度 {result.confidence:.2f}，"
+                f"来源 {result.matched or '-'}），暂停引擎提交和自动下棋")
+        else:
+            logger.info("界面保护：已恢复对局画面，继续分析")
+        try:
+            socketio.emit('ui_state', _ui_state_payload())
+        except Exception:
+            pass
+    return result
+
+
+def _set_variation_pause_reason(reason: str) -> None:
+    """更新变招暂停自动点击的说明，并在变化时通知前端。"""
+    global variation_pause_reason
+    reason = reason or ''
+    if variation_pause_reason == reason:
+        return
+    variation_pause_reason = reason
+    try:
+        socketio.emit('auto_play_state', {
+            'paused_reason': variation_pause_reason,
+        })
+    except Exception:
+        pass
+
+
+def _reset_variation_state() -> None:
+    """新一轮分析/停止/重建时清空变招历史与暂停说明。"""
+    variation_tracker.reset()
+    _set_variation_pause_reason('')
+
+
+def _mark_variation_new_game() -> None:
+    """新局初始局面第一次出现时清空上一盘局面历史。"""
+    if variation_tracker.mark_initial_arrival():
+        _set_variation_pause_reason('')
+        if analysis_config.get('variation_enabled', False):
+            logger.info("变招：检测到新局初始局面，已清空局面历史")
+
+
+def _variation_payload() -> dict:
+    """供诊断接口和前端展示的变招状态。"""
+    counters = metrics.snapshot().get('counters', {})
+    payload = variation_tracker.snapshot()
+    payload.update({
+        'enabled': bool(analysis_config.get('variation_enabled', False)),
+        'threshold': analysis_config.get('variation_threshold', 2),
+        'pause_reason': variation_pause_reason,
+        'triggered': counters.get('variation_triggered', 0),
+        'alternative_chosen': counters.get(
+            'variation_alternative_chosen', 0),
+        'alternative_clicked': counters.get('variation_clicked', 0),
+        'no_alternative': counters.get('variation_no_alternative', 0),
+        'history_resets': counters.get('variation_history_reset', 0),
+    })
+    return payload
 
 
 def _close_capture_object(obj) -> None:
@@ -1452,6 +1577,16 @@ def _sync_auto_play_for_new_game(prepared: dict) -> None:
     if not fen or side not in ('red', 'black'):
         return
 
+    # 开局循环（例如红方炮二平五、炮二平回，黑方马8进7、马7退9）也会
+    # 回到标准初始局面；若它恰好是当前等待状态下对手的一步回应，就不是
+    # 新开一局，必须保留等待状态和变招历史。
+    if (auto_play_expected_board is not None
+            and auto_play_expected_side in ('red', 'black')
+            and is_opponent_reply(auto_play_expected_board,
+                                  prepared.get('board'),
+                                  auto_play_expected_side)):
+        return
+
     if side == 'red':
         # 当前局刚在初始局面点击后，下一帧可能仍识别到初始局面（点击尚未
         # 在画面上生效）。此时预期局面是“初始局面经红方一步”可达的，并且
@@ -1466,6 +1601,7 @@ def _sync_auto_play_for_new_game(prepared: dict) -> None:
                                   auto_play_expected_board, 'black'))
         if own_move_in_flight:
             return
+        _mark_variation_new_game()
         changed = (auto_play_expected_fen is not None
                    or last_analyzed_fen != fen)
         auto_play_expected_fen = None
@@ -1476,6 +1612,7 @@ def _sync_auto_play_for_new_game(prepared: dict) -> None:
             logger.info("自动下棋：检测到新局初始局面（红方先行，我方执红）")
         return
 
+    _mark_variation_new_game()
     changed = (
         auto_play_expected_fen != fen
         or auto_play_expected_board != prepared.get('board')
@@ -1509,6 +1646,9 @@ def _auto_play_result_still_current(result: dict):
         return False, f'重新截图失败: {exc}'
     if fresh_frame is None:
         return False, '重新截图失败'
+    ui_check = _update_ui_state(fresh_frame)
+    if ui_check.blocked:
+        return False, f'当前界面为{ui_check.label}'
     try:
         fresh = analyzer.prepare_analysis(fresh_frame)
     except Exception as exc:
@@ -1565,6 +1705,13 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
         logger.info("自动下棋：本局没有可点击的目标走法")
         return False
 
+    variation = result.get('variation')
+    if (isinstance(variation, dict) and variation.get('triggered')
+            and not variation.get('alternative_found')):
+        _set_variation_pause_reason('变招没有可替代的走法，已暂停自动点击')
+        logger.info("自动下棋：变招没有可替代的走法，本轮不点击")
+        return False
+
     fen = result.get('fen')
     if auto_play_expected_fen is not None and fen == auto_play_expected_fen:
         # 己方刚点击后检测到的新局面：现在轮到对手走子，等待下一次局面变化
@@ -1604,6 +1751,13 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
     auto_play_expected_fen = expected_fen
     auto_play_expected_board = [row[:] for row in expected_board]
     auto_play_expected_side = result.get('player_side')
+    _set_variation_pause_reason('')
+    if analysis_config.get('variation_enabled', False):
+        variation_tracker.record_move(
+            result.get('fen'), result.get('player_side'),
+            result.get('best_move'), result.get('board'))
+        if isinstance(variation, dict) and variation.get('triggered'):
+            metrics.count('variation_clicked')
     logger.info(
         f"自动下棋：已点击 {result.get('best_move')}，等待对手走子")
     return True
@@ -1766,6 +1920,20 @@ def analysis_loop():
             
             # 分析帧
             if frame is not None and analyzer:
+                t_ui = time.perf_counter()
+                ui_decision = _update_ui_state(frame)
+                timings['ui_guard'] = time.perf_counter() - t_ui
+                if ui_decision.blocked:
+                    # 结算/阻塞界面不能送引擎或自动点击；清空跟踪/箭头，
+                    # 等画面恢复对局后再重新累计稳定帧。
+                    metrics.count('ui_guard_blocked')
+                    frame_gate.reset()
+                    last_board_roi = None
+                    last_analyzed_signature = None
+                    latest_arrow = None
+                    frame = None
+
+            if frame is not None and analyzer:
                 t_diff = time.perf_counter()
                 threshold = frame_diff_threshold_for(analysis_config)
                 change = check_frame_change(
@@ -1868,13 +2036,52 @@ def analysis_loop():
                                     if _run_id == analysis_run_id and running:
                                         _emit_engine_progress(info)
 
+                                variation_kwargs = {}
+                                if (analysis_config.get('variation_enabled', False)
+                                        and analysis_config.get('auto_play', False)
+                                        and analysis_config.get('source_type') == 'emulator'):
+                                    variation_plan = variation_tracker.begin_position(
+                                        decision.fen, decision.side,
+                                        analysis_config.get('variation_threshold', 2),
+                                        prepared.get('board'))
+                                    if variation_plan.history_reset:
+                                        metrics.count('variation_history_reset')
+                                        logger.info(
+                                            "变招：局面回到上一次决策位置（疑为悔棋），"
+                                            "已清空局面历史")
+                                    if variation_plan.should_vary:
+                                        metrics.count('variation_triggered')
+                                        logger.info(
+                                            f"变招：局面第 {variation_plan.occurrence} 次轮到己方，"
+                                            f"排除已用走法 {list(variation_plan.used_moves)}，"
+                                            "请求多候选")
+                                        variation_kwargs = {
+                                            'multipv': DEFAULT_VARIATION_MULTIPV,
+                                            'avoid_moves': variation_plan.used_moves,
+                                            'avoid_fens': variation_plan.visited_fens,
+                                        }
+
                                 result = analyzer.finish_analysis(
                                     prepared, analysis_config['think_time'],
-                                    progress_callback=_progress)
+                                    progress_callback=_progress,
+                                    **variation_kwargs)
 
                                 if result and run_id == analysis_run_id and running:
                                     inner = result.get('timings') or {}
                                     timings['engine'] = float(inner.get('engine', 0.0))
+
+                                    variation_result = (
+                                        result.get('variation')
+                                        if isinstance(result, dict) else None)
+                                    if (isinstance(variation_result, dict)
+                                            and variation_result.get('triggered')):
+                                        if variation_result.get('alternative_found'):
+                                            metrics.count('variation_alternative_chosen')
+                                            _set_variation_pause_reason('')
+                                        else:
+                                            metrics.count('variation_no_alternative')
+                                            _set_variation_pause_reason(
+                                                '变招没有可替代的走法，已暂停自动点击')
 
                                     auto_result_stale = False
                                     if _auto_result_needs_fresh_check(result):
@@ -1920,6 +2127,8 @@ def analysis_loop():
                                                     f"自动下棋执行失败: {e}")
                                             timings['auto_play'] = (
                                                 time.perf_counter() - t_auto)
+                                elif run_id == analysis_run_id and running:
+                                    metrics.count('engine_failures')
                     else:
                         # 检测明确失败（prepare_analysis 返回 None）：本帧不属于
                         # 连续稳定序列，必须清空此前累计的一致帧计数（R11）。
@@ -1951,10 +2160,14 @@ def init_app(config=None, config_file_path=None, port: int = 5000, tunnel=None):
         dict: 初始化后的配置
     """
     global analysis_config, config_file, tunnel_manager, web_port, frame_gate
+    global ui_state_detector
     
     config_file = config_file_path
     analysis_config = normalize_config(config) if config else load_config(config_file_path)
     frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
+    ui_state_detector = UiStateDetector()
+    _reset_ui_state()
+    _reset_variation_state()
     
     web_port = int(port or 5000)
     if tunnel is not None:

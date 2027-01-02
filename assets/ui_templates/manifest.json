@@ -1,0 +1,20 @@
+[
+  {
+    "file": "result_play_again.png",
+    "state": "result",
+    "label": "结算/结果页",
+    "threshold": 0.82
+  },
+  {
+    "file": "settlement_3d.png",
+    "state": "settlement",
+    "label": "3D 结算动画",
+    "threshold": 0.82
+  },
+  {
+    "file": "disconnect.png",
+    "state": "disconnect",
+    "label": "断线/对局结束提示",
+    "threshold": 0.80
+  }
+]

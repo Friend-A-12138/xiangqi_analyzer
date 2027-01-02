@@ -25,6 +25,7 @@ from .metrics import metrics
 from .side_inference import (AUTO_WINDOW, SideStabilizer,
                              infer_user_side_from_geometry)
 from .xiangqi_notation import move_to_chinese, square_to_rowcol
+from .variation import filter_variation_candidates
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -75,6 +76,8 @@ def parse_uci_info(line: str) -> Optional[Dict]:
             info['depth'] = int(parts[parts.index('depth') + 1])
         if 'seldepth' in parts:
             info['seldepth'] = int(parts[parts.index('seldepth') + 1])
+        if 'multipv' in parts:
+            info['multipv'] = int(parts[parts.index('multipv') + 1])
 
         if 'score' in parts:
             idx = parts.index('score')
@@ -156,6 +159,7 @@ class PikafishEngine:
         try:
             # Windows下需要设置creationflags
             creation_flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+            self._active_multipv = 1
 
             self.process = subprocess.Popen(
                 [str(self.engine_path)],
@@ -325,7 +329,8 @@ class PikafishEngine:
                     return responses
 
     def get_best_move(self, fen: str, think_time: int = 8000, depth: int = None,
-                      side_to_move: str = None, progress_callback=None) -> dict:
+                      side_to_move: str = None, progress_callback=None,
+                      multipv: int = 1) -> dict:
         """
         获取最佳走法，增加健壮性处理
 
@@ -340,6 +345,7 @@ class PikafishEngine:
             side_to_move: 走子方 ('w'红 / 'b'黑)，为 None 时自动推断
             progress_callback: 可选回调，引擎搜索中每收到有效的 info
                 （depth/score/pv）就调用一次，参数为解析后的字典
+            multipv: 需要引擎返回的候选数量（默认 1，仅自动下棋变招时 >1）
 
         Returns:
             dict: 包含best_move, score, pv等信息
@@ -348,13 +354,17 @@ class PikafishEngine:
             return self._get_best_move_locked(
                 fen, think_time=think_time, depth=depth,
                 side_to_move=side_to_move,
-                progress_callback=progress_callback)
+                progress_callback=progress_callback, multipv=multipv)
 
     def _get_best_move_locked(self, fen: str, think_time: int = 8000,
                               depth: int = None, side_to_move: str = None,
-                              progress_callback=None) -> dict:
+                              progress_callback=None, multipv: int = 1) -> dict:
         search_started = False
         try:
+            try:
+                multi = max(1, min(10, int(multipv or 1)))
+            except (TypeError, ValueError):
+                multi = 1
             # 调用前确保引擎存活
             self._ensure_engine_alive()
 
@@ -366,6 +376,9 @@ class PikafishEngine:
                 think_time = min(think_time, 10000)  # 限制最大思考时间
 
             # 清除之前的搜索状态
+            if getattr(self, '_active_multipv', 1) != multi:
+                self._send_command(f"setoption name MultiPV value {multi}")
+                self._active_multipv = multi
             self._send_command("isready")
             self._wait_for_response("readyok")
 
@@ -389,6 +402,7 @@ class PikafishEngine:
             wait_time = (max(0, think_time) / 1000) + self.timeout
             responses = []
             pv_line = []
+            candidate_info: Dict[int, dict] = {}
             deadline = time.monotonic() + wait_time
             got_bestmove = False
 
@@ -417,6 +431,10 @@ class PikafishEngine:
                     if parsed:
                         if parsed.get("pv"):
                             pv_line = parsed["pv"]
+                        if parsed.get("move"):
+                            candidate_index = (
+                                parsed.get("multipv", 1) if multi > 1 else 1)
+                            candidate_info[int(candidate_index)] = dict(parsed)
                         if progress_callback is not None and (
                                 "depth" in parsed or "score" in parsed):
                             try:
@@ -454,10 +472,53 @@ class PikafishEngine:
                         if best_move in ["(none)", "NULL"]:
                             best_move = None
 
+            candidates = []
+            if multi > 1:
+                for index in sorted(candidate_info):
+                    parsed = candidate_info[index]
+                    move = parsed.get('move')
+                    if not move:
+                        continue
+                    candidates.append({
+                        'move': move,
+                        'score': parsed.get('score'),
+                        'pv': list(parsed.get('pv') or []),
+                        'multipv': index,
+                        'depth': parsed.get('depth'),
+                    })
+                if best_move:
+                    existing = next(
+                        (item for item in candidates
+                         if item.get('move') == best_move), None)
+                    if existing is None:
+                        existing = {
+                            'move': best_move,
+                            'score': score,
+                            'pv': list(pv_line or []),
+                            'multipv': 1,
+                            'depth': None,
+                        }
+                        candidates.insert(0, existing)
+                    elif candidates[0].get('move') != best_move:
+                        candidates.remove(existing)
+                        candidates.insert(0, existing)
+                if candidates and candidates[0].get('score') is not None:
+                    score = candidates[0]['score']
+            elif best_move:
+                candidates.append({
+                    'move': best_move,
+                    'score': score,
+                    'pv': list(pv_line or []),
+                    'multipv': 1,
+                    'depth': None,
+                })
+
             return {
                 "best_move": best_move,
                 "score": score,
                 "pv": pv_line,
+                "candidates": candidates,
+                "multipv": multi,
                 "fen": fen,
                 "responses": responses
             }
@@ -954,13 +1015,17 @@ class XiangqiAnalyzer:
             return None
 
     def finish_analysis(self, prepared: Dict, think_time: int = 2000,
-                        progress_callback=None) -> Optional[Dict]:
+                        progress_callback=None, multipv: int = 1,
+                        avoid_moves=None, avoid_fens=None) -> Optional[Dict]:
         """在已检测结果上提交引擎并组装最终结果
 
         Args:
             prepared: prepare_analysis() 的返回值
             think_time: 引擎思考时间（毫秒）
             progress_callback: 引擎渐进输出回调（透传 get_best_move）
+            multipv: 自动下棋变招时请求的候选数量；手动分析保持默认 1
+            avoid_moves: 变招触发时当前局面已用过的走法
+            avoid_fens: 变招触发时本局已出现过的局面 FEN
 
         Returns:
             分析结果字典
@@ -991,6 +1056,12 @@ class XiangqiAnalyzer:
                              'side_to_move': engine_side}
             if progress_callback is not None:
                 engine_kwargs['progress_callback'] = progress_callback
+            try:
+                requested_candidates = max(1, min(10, int(multipv or 1)))
+            except (TypeError, ValueError):
+                requested_candidates = 1
+            if requested_candidates > 1:
+                engine_kwargs['multipv'] = requested_candidates
             analysis = self.engine.get_best_move(fen, **engine_kwargs)
             engine_elapsed = time.perf_counter() - t_engine
             metrics.record('engine', engine_elapsed)
@@ -1001,6 +1072,46 @@ class XiangqiAnalyzer:
 
             # 坐标走法翻译为中文记谱（拿不准的情况返回原因，不猜测）
             best_move = analysis['best_move']
+            original_best = best_move
+            selected_score = analysis.get('score')
+            variation_info = None
+            variation_requested = (
+                bool(avoid_moves) or bool(avoid_fens)
+                or requested_candidates > 1)
+            if variation_requested:
+                candidates = analysis.get('candidates') or []
+                if not candidates and original_best:
+                    candidates = [{
+                        'move': original_best,
+                        'score': analysis.get('score'),
+                        'pv': list(analysis.get('pv') or []),
+                    }]
+                allowed, rejected = filter_variation_candidates(
+                    candidates, board, avoid_moves or (), avoid_fens or ())
+                variation_info = {
+                    'triggered': True,
+                    'alternative_found': bool(allowed),
+                    'original_best_move': original_best,
+                    'selected_move': allowed[0]['move'] if allowed else None,
+                    'used_moves': list(avoid_moves or ()),
+                    'candidate_count': len(candidates),
+                    'rejected_candidates': [
+                        {key: item.get(key) for key in ('move', 'reason')}
+                        for item in rejected
+                    ],
+                }
+                if allowed:
+                    best_move = allowed[0]['move']
+                    if allowed[0].get('score') is not None:
+                        selected_score = allowed[0]['score']
+                    logger.info(
+                        f"🔁 变招：排除重复候选后改用 {best_move}"
+                        f"（原最佳 {original_best}）")
+                else:
+                    best_move = original_best
+                    variation_info['reason'] = 'no_alternative'
+                    logger.warning(
+                        "变招：没有可替代的走法，本轮暂停自动点击")
             notation = None
             if best_move:
                 side = request_side or {'w': 'red', 'b': 'black'}.get(engine_side)
@@ -1024,9 +1135,11 @@ class XiangqiAnalyzer:
                 'best_move_cn': notation['text'] if notation and notation['ok'] else None,
                 'move_note': notation,
                 'arrow': arrow,
-                'score': analysis['score'],
+                'score': selected_score,
                 'timings': timings,
             })
+            if variation_info is not None:
+                final_result['variation'] = variation_info
 
             logger.info(f"✅ 分析完成 - 最佳走法: {final_result['best_move']}")
             return final_result

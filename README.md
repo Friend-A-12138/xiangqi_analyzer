@@ -203,7 +203,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 2. 设置页配置：信号源「模拟器」、模拟器名称或窗口标题（可点「刷新窗口」选择）、我方执子、引擎路径
 3. 保存后返回首页，点击「开始分析」
 4. 实时预览上会叠加走法箭头；画面无变化时会自动跳过检测（日志：`画面无变化，跳过`）
-5. 如需自动下棋，在设置页「模拟器名称或窗口标题」下方勾选「分析完成后自动点击走法（自动下棋）」并保存。请从轮到我方走子时开始；引擎给出推荐后会先点击起点、再点击目标点。仅在模拟器模式下生效；己方走子生效后会在提交引擎前识别确认局面并跳过重复搜索，等待对手走子后再继续。等待对手时会忽略动画过渡局面；引擎返回后、点击前会再次抓帧识别，若局面已变化则丢弃本次推荐、不点击。检测到标准开局初始局面时会重置上一盘的自动下棋等待状态：我方执红直接开始分析，我方执黑先等待红方第一步
+5. 如需自动下棋，在设置页「模拟器名称或窗口标题」下方勾选「分析完成后自动点击走法（自动下棋）」并保存。请从轮到我方走子时开始；引擎给出推荐后会先点击起点、再点击目标点。仅在模拟器模式下生效；己方走子生效后会在提交引擎前识别确认局面并跳过重复搜索，等待对手走子后再继续。等待对手时会忽略动画过渡局面；引擎返回后、点击前会再次抓帧识别，若局面已变化则丢弃本次推荐、不点击。检测到标准开局初始局面时会重置上一盘的自动下棋等待状态：我方执红直接开始分析，我方执黑先等待红方第一步。检测到结算/结果页、3D 结算、断线或阻塞弹窗时，暂停引擎提交与自动点击，画面恢复后继续。可另开「同一局面重复出现时自动变招」（默认关闭，阈值默认 2）：同一局面第 2 次轮到我方时优先选择不重复的替代着，没有替代着时只暂停自动点击，手动分析仍显示最佳着
 6. 可选 MuMu IPC 增强：在「模拟器控制方式」选择「MuMu IPC 增强」，停止分析后点击「检测 MuMu IPC」。检测通过才允许保存；成功会显示截图采集耗时相对窗口方式的实测对比。该模式通过 MuMu 外部渲染器 IPC 截图并注入触摸，保留稳定帧检测。默认窗口鼠标方式保持通用；运行时若 MuMu IPC 连接失败会暂停并提示，不会静默改用鼠标
 
 ### 场景4: 通过内网穿透远程访问
@@ -241,6 +241,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "player_side": "red",
   "allow_mock_detector": false,
   "auto_play": false,
+  "variation_enabled": false,
+  "variation_threshold": 2,
   "think_time": 2000,
   "analysis_interval": 3,
   "frame_diff_threshold": 3.0,
@@ -270,6 +272,8 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `player_side` | `red` | 我方执子：`red` 红方走子 / `black` 黑方走子 / `auto` 按原图红帅与黑将的上下位置推断用户方（红帅在下→执红，红帅在上→执黑；首帧生效，之后连续 3 帧一致才切换）；棋盘朝向随其变化 |
 | `allow_mock_detector` | `false` | 默认 `false`：检测器子模块不可用时直接拒绝（不提交引擎、不产生语音）。仅演示用途可设为 `true`，结果会带 `mock: true`、`voice_text: null`，界面显示“演示模式”警告 |
 | `auto_play` | `false` | 仅模拟器模式：分析完成后自动点击推荐走法的起点和终点。点击后端由 `emulator_control_mode` 决定；己方走子生效后会在提交引擎前跳过确认性重搜，等待对手走下一手再继续；等待期间忽略过渡局面，搜索完成后点击前复核当前棋盘，过期推荐不点击；检测到新局初始局面会重置上一盘等待状态；非模拟器输入不会触发点击 |
+| `variation_enabled` | `false` | 仅自动下棋生效的变招开关：同一局面重复出现时，优先选择不会回到已出现局面的替代着；手动分析仍显示引擎最佳着；阻塞弹窗由界面保护优先暂停 |
+| `variation_threshold` | `2` | 变招触发次数（含首次，范围 2–10）：默认 2 表示同一局面第 2 次轮到我方时变招；没有替代走法时只暂停自动点击，不随机落子 |
 | `emulator_control_mode` | `window` | 模拟器控制方式：`window`＝窗口截图 + `pyautogui`（默认、通用）；`mumu_ipc`＝MuMu 外部渲染器 IPC 增强（仅 MuMu，需在设置页检测通过并保存）。默认方式要求窗口可见且不被遮挡 |
 | `mumu_install_path` | 空 | MuMu 安装根目录（包含 `shell` 或 `nx_device`）；留空时按运行中的 MuMu 进程、Windows 卸载注册表和常见目录自动探测 |
 | `mumu_instance_index` | `0` | MuMu 多开实例编号（0-99）；只有多开时需要改，主实例通常为 0 |
@@ -381,6 +385,7 @@ xiangqi_analyzer/
 ├── test_system.py              # 系统完整性测试
 ├── start.bat / start.sh
 ├── docs/                       # 文档（以本目录为准）
+├── assets/ui_templates/        # 结算/3D 结算/断线等界面状态模板与 README
 ├── src/
 │   ├── config.py               # 配置加载/校验/保存
 │   ├── chess_analyzer.py       # 检测器与引擎封装
@@ -391,7 +396,11 @@ xiangqi_analyzer/
 │   ├── frame_diff.py           # 帧差分（跳过无变化画面）
 │   ├── onnx_runtime.py         # ONNX provider 选择与注入
 │   ├── stream_processor.py     # 流/屏幕/模拟器截图
+│   ├── ui_state.py             # 结算/结果页、3D 结算、断线、阻塞弹窗识别
+│   ├── variation.py            # 自动下棋重复局面历史与变招候选过滤
+│   ├── monitoring.py           # 监控脚本与回放共用的计数/比率汇总
 │   └── tunnel_service.py       # 内网穿透
+├── scripts/monitor/            # 实时监控脚本（采样 /api/diagnostics）
 ├── web/
 │   ├── app.py                  # Flask 应用与接口
 │   └── templates/              # 页面模板
@@ -416,7 +425,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，302 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，326 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -456,13 +465,25 @@ python tests/test_debug.py --interactive
 
 登录后访问 `/diagnostics`（导航栏「诊断」）查看进程内指标：
 
-- **分段计时均值**：capture / diff / detect / recognize / engine / render / auto_verify / auto_play / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；`auto_verify` 是自动下棋在引擎返回后、点击前复核当前画面的耗时；
+- **分段计时均值**：capture / ui_guard / diff / detect / recognize / engine / render / auto_verify / auto_play / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；`ui_guard` 是界面状态识别耗时，`auto_verify` 是自动下棋在引擎返回后、点击前复核当前画面的耗时；
 - **当前 ONNX provider**：实际生效的 provider、配置值、可用列表与 onnxruntime 版本、两个模型会话的 provider；
 - **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
 - **稳定帧闸门**：稳定通过率 `gate_passed / gate_checked`（通过稳定检查，包含随后被 FEN 去重跳过的帧）、去重跳过 `fen_dedup_skipped`、自动拦截己方确认局面 `auto_own_move_skipped`、等待对手时忽略过渡局面 `auto_transient_rejected`、搜索完成时丢弃过期推荐 `auto_stale_result_discarded`、实际提交引擎 `engine_submitted`（在调用引擎前单独累计，不含自动拦截/过渡忽略），以及等待稳定、三类拒识次数；
+- **界面保护与变招**：界面保护当前状态/命中来源/累计拦截帧数；变招开关、阈值、局面记录、重复局面、触发/替代着/实际点击/无替代暂停/悔棋清空历史次数；
 - 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。
 
 数据保存在进程内存，重启清零；页面每 5 秒自动刷新。`/api/diagnostics` 返回同样的 JSON（需登录）。
+
+### 监控脚本
+
+长时间运行或真机排查时，可采样诊断接口输出终端汇总、JSON 与 CSV（检测成功率、拒识分类、闸门、自动下棋、界面保护、变招、RTMP 和阶段耗时）：
+
+```bash
+python scripts/monitor/monitor.py --duration 60 --interval 2 \
+  --json logs/monitor.json --csv logs/monitor.csv
+```
+
+密码推荐通过环境变量 `XIANGQI_PASSWORD` 提供；`--duration 0` 可按 Ctrl+C 手动结束并仍生成汇总，`--once` 只取一次当前累计值。指标定义、输出结构与离线回放的口径一致性见 [docs/MONITORING.md](docs/MONITORING.md)。
 
 ## ✅ 已验证环境
 

@@ -1,0 +1,112 @@
+# 实时分析监控脚本
+
+用于在长时间运行、真机验证或眼镜 RTMP 排查时采集 `/api/diagnostics` 指标，输出终端汇总、完整 JSON 和逐次采样 CSV。脚本与服务端诊断接口、离线回放使用同一套计数口径（`src/monitoring.py`）。
+
+## 基本用法
+
+在仓库根目录执行，服务需要已启动并登录：
+
+```bash
+# 固定采样 60 秒，每 2 秒一次
+python scripts/monitor/monitor.py --duration 60 --interval 2 \
+  --json logs/monitor.json --csv logs/monitor.csv
+
+# 只取一次当前累计值
+python scripts/monitor/monitor.py --once --json logs/monitor_once.json
+
+# 手动停止（Ctrl+C 后仍会写出 JSON/CSV 和汇总）
+python scripts/monitor/monitor.py --duration 0 --interval 2
+```
+
+密码可以通过环境变量 `XIANGQI_PASSWORD` 提供，避免留在命令行历史中：
+
+```bash
+export XIANGQI_PASSWORD=你的密码
+python scripts/monitor/monitor.py --duration 120 --interval 2
+```
+
+常用参数：
+
+- `--url`：服务地址，默认 `http://127.0.0.1:5000`
+- `--username`：登录用户名，默认 `admin`
+- `--duration`：采样时长（秒），`0` 表示直到 Ctrl+C；默认 60
+- `--interval`：采样间隔（秒），默认 2
+- `--once`：只抓取一次并输出累计值（不是窗口增量）
+- `--json` / `--csv`：输出文件路径
+
+## 指标定义
+
+### 检测与闸门
+
+| 字段 | 定义 |
+|---|---|
+| `detections` | 进入检测器并调用 `prepare_analysis` 的次数（`detect_calls`） |
+| `detect_successes` | 检测器返回了棋盘结果、进入质量/FEN/稳定帧判定的次数（`gate_checked`） |
+| `detect_failures` | `detections - detect_successes` |
+| `detect_success_rate` | `detect_successes / detections` |
+| `valid_fen_rate` | `(gate_checked - gate_rejected_invalid) / gate_checked` |
+| `gate_rejected_occluded` / `gate_rejected_confidence` / `gate_rejected_invalid` | 遮挡 / 低置信度 / 非法 FEN 拒识次数 |
+| `gate_waiting` | 已通过质量/FEN 检查但还在等待连续稳定帧的次数 |
+| `gate_passed` | 通过稳定帧闸门的次数（含随后被 FEN 去重跳过的帧） |
+| `fen_dedup_skipped` | 稳定通过但同 FEN + 执子已分析、跳过引擎的次数 |
+| `engine_submitted` | 真正调用引擎搜索的次数 |
+| `engine_failures` | 提交引擎后未返回结果/失败的超时次数 |
+| `frame_diff_changed` / `frame_diff_skipped` | 触发检测 / 被帧差跳过的次数 |
+
+### 自动下棋、界面保护与变招
+
+| 字段 | 定义 |
+|---|---|
+| `auto_own_move_skipped` | 己方点击后的确认局面在提交引擎前被拦截的次数 |
+| `auto_transient_rejected` | 等待对手时被拒绝的过渡/误识别局面数 |
+| `auto_stale_result_discarded` | 搜索完成、点击前复核发现局面已变化并丢弃的推荐数 |
+| `ui_guard_blocked` | 被界面保护拦截、未送引擎/点击的帧数 |
+| `variation_triggered` | 触发变招、请求引擎多候选的次数 |
+| `variation_alternative_chosen` | 变招候选过滤后选出替代着的结果数 |
+| `variation_clicked` | 自动下棋实际点击了变招替代着的次数 |
+| `variation_no_alternative` | 变招触发但没有替代着、暂停自动点击的次数 |
+| `variation_history_reset` | 检测到回到上一次决策局面（悔棋/回退）而清空局面历史的次数 |
+
+### RTMP 采集
+
+| 字段 | 定义 |
+|---|---|
+| `rtmp_starts` / `rtmp_start_failures` | 流处理器启动成功 / 失败次数 |
+| `rtmp_frames_read` | 读取线程收到的有效视频帧数 |
+| `rtmp_read_failures` | `cap.read()` 返回失败的次数 |
+| `rtmp_reconnect_attempts` / `rtmp_reconnect_success` / `rtmp_reconnect_failures` | 重连尝试、成功与失败次数 |
+
+### 阶段耗时
+
+`capture` / `ui_guard` / `diff` / `detect` / `recognize` / `engine` / `render` / `auto_verify` / `auto_play` / `total` 等阶段会输出 `count`、`mean_ms`、`p95_ms`、`max_ms`。
+
+- 固定时长或手动停止模式下，脚本用基线与结束快照的 `total_ms`、`count` 差值计算**采样窗口均值**；
+- `p95_ms` 是服务进程内最近 200 个样本的滑动 P95（不是监控窗口的严格 P95），用于观察趋势；
+- `--once` 输出的是服务启动以来的累计值，不是窗口增量。
+
+## 输出结构
+
+JSON 包含：
+
+```json
+{
+  "meta": {"url": "...", "started_at": "...", "sample_count": 31, "interrupted": false},
+  "baseline": {"metrics": {"counters": {}}},
+  "samples": [{"time": "...", "snapshot": {"metrics": {"counters": {}}}}],
+  "summary": {
+    "window_sec": 60.0,
+    "counters": {"detect_success_rate": 0.93, "gate_rejected_occluded": 2},
+    "stages": {"detect": {"count": 30, "mean_ms": 21.0, "p95_ms": 25.0}},
+    "ui": {"state": "playing", "blocked": false},
+    "variation": {"positions": 3, "repeated_positions": 0}
+  }
+}
+```
+
+CSV 每个采样一行，记录当时的累计计数和阶段均值；适合用表格工具做时间序列对比。
+
+## 与离线回放一致性
+
+`scripts/replay/run_replay.py --realtime` 的 `summary.realtime_counts` 与监控脚本都调用 `src/monitoring.py::build_monitor_counts`：`detections`、`detect_success_rate`、`gate_rejected_*`、`gate_passed`、`fen_dedup_skipped`、`engine_submitted` 等字段定义一致，可把回放结果与真实 RTMP 运行直接对比。
+
+> 当前只提供监控脚本与指标；真实 RTMP 录像回放、保存失败帧和“眼镜视角识别率”分析仍属于 issue #2 的 T04，需要实际录制样本后执行。

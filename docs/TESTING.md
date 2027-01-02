@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-01，pytest 收集 **302** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-02，pytest 收集 **326** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,9 +93,9 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**302 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**326 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
-- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 28；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 17；J MuMu IPC 增强控制 18。
+- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 35；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 34；J MuMu IPC 增强控制 18。
 
 ## 4. 测试点矩阵
 
@@ -112,14 +112,14 @@ python tests/test_debug.py --interactive
 | FEN/闸门/去重 | 合法性规则、质量拒识、连续稳定帧、失败/拒识重置、FEN+执子去重、ROI/箭头随去重更新 | `test_fen_validation.py`、`test_fen_dedup.py`、`test_gate_detection_failure.py`、`test_progressive_gate.py`、`test_dedup_roi_arrow_tracking.py` |
 | 实时生命周期 | 运行中改配置重建、停止/重启丢弃在途结果、切换输入源释放旧对象、独立上传不污染视频执子、启动重置防抖 | `test_runtime_config_rebuild.py`、`test_stop_inflight.py`、`test_source_switch.py`、`test_upload_side_independence.py` |
 | 预览/箭头刷新 | 底图签名不变时箭头变化也推送、旧局面清箭头、箭头重投影、去重不重复推送 | `test_preview_arrow_refresh.py`、`test_dedup_roi_arrow_tracking.py` |
-| 诊断/日志/回放 | 指标计数、诊断 API/页面、稳定通过/去重/实际提交区分、脱敏幂等、回放汇总、实时回放与 Web 计数一致 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py` |
-| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复、等待对手时忽略过渡局面、搜索完成后复核当前局面并丢弃过期推荐、新局初始局面复位上一盘等待状态（执红/执黑先手） | `test_auto_play.py`、`test_auto_play_stale_guard.py`、`test_stream_processor` 相关替身 |
+| 诊断/日志/回放 | 指标计数、窗口/累计百分比与阶段耗时、诊断 API/页面、稳定通过/去重/实际提交区分、引擎失败与 RTMP 重连计数、脱敏幂等、回放汇总、实时回放与 Web 计数一致、监控脚本 JSON/CSV 输出 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py`、`test_monitoring.py` |
+| 模拟器自动下棋 | 推荐走法后局面推导、起点/终点屏幕坐标、窗口原点、点击顺序/间隔、失败不冒泡、仅模拟器真实结果、非当前用户回合不重复点击、提交前拦截确认性重搜、点击期间暂停恢复、等待对手时忽略过渡局面、搜索完成后复核当前局面并丢弃过期推荐、新局初始局面复位上一盘等待状态（执红/执黑先手）、结算/3D 结算/断线/阻塞弹窗界面保护、变招局面历史与 MultiPV 候选过滤、无替代暂停自动点击 | `test_auto_play.py`、`test_auto_play_stale_guard.py`、`test_ui_state.py`、`test_variation.py`、`test_stream_processor` 相关替身 |
 | MuMu IPC 增强控制 | 默认窗口方式、配置校验、DLL/安装目录探测、RGBA/翻转解码、触控按下抬起、检测与百分比、启用前检测、连接失败不回退、启动准备与停止释放、设置页提示和检测按钮 | `test_mumu_ipc.py`（假 DLL/假控制器，无真实 MuMu 依赖） |
 | 可选真实 E2E | 真实检测器 + 桩引擎：旋转图 auto 判黑、朝向、走子方与中文记谱 | `test_auto_side_e2e.py`（资产存在时） |
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **302** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **326** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -129,9 +129,9 @@ python tests/test_debug.py --interactive
 | D | 记谱、棋盘渲染与语音播报 | 49 |
 | E | 引擎 UCI、渐进输出与并发/超时 | 20 |
 | F | 实时分析链路、去重与运行状态 | 49 |
-| G | 诊断、指标、日志与离线回放 | 28 |
+| G | 诊断、指标、日志与离线回放 | 35 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
-| I | 模拟器自动下棋 | 17 |
+| I | 模拟器自动下棋 | 34 |
 | J | MuMu IPC 增强控制 | 18 |
 
 ### A. 配置、用户与设置持久化（36 个）
@@ -544,9 +544,9 @@ python tests/test_debug.py --interactive
 | `test_analyze_image_disables_video_side_history` | 独立图片入口显式关闭连续帧执子历史 |
 | `test_start_analysis_resets_side_history` | 重新开始实时分析时丢弃上一轮连续视频的执子防抖历史 |
 
-### G. 诊断、指标、日志与离线回放（28 个）
+### G. 诊断、指标、日志与离线回放（35 个）
 
-验证分段计时/计数器与诊断 API/页面、引擎实际提交次数、日志敏感信息脱敏、回放帧读取/耗时汇总，以及实时链路回放与 Web 循环的计数一致性。
+验证分段计时/计数器与诊断 API/页面、引擎实际提交与失败计数、监控窗口统计与脚本输出、RTMP 重连计数、日志敏感信息脱敏、回放帧读取/耗时汇总，以及实时链路回放与 Web 循环的计数一致性。
 
 #### `tests/test_metrics.py`（5 个）
 
@@ -606,6 +606,18 @@ python tests/test_debug.py --interactive
 | `test_realtime_replay_reports_rejections` | 实时回放输出实际检测、三类拒识、去重和引擎提交次数 |
 | `test_default_replay_still_uses_single_image_path` | 未传 --realtime 时保留原单图路径，不产生实时闸门计数 |
 
+#### `tests/test_monitoring.py`（7 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_metrics_stage_stats_include_total_ms` | 阶段统计额外提供 total_ms，供监控脚本计算采样窗口均值 |
+| `test_build_monitor_counts_computes_rates_and_breakdown` | 基线差值计算检测成功率、拒识分类、闸门通过率、自动下棋/变招/RTMP 计数 |
+| `test_summarize_snapshot_window_uses_counter_and_stage_deltas` | 诊断快照与基线的窗口计数/阶段均值汇总、累计模式与 CSV 行 |
+| `test_collect_samples_fixed_duration_and_manual_interrupt` | 固定时长采样和 Ctrl+C 手动中断均保留已采样本 |
+| `test_monitor_cli_once_writes_json_and_csv` | 监控脚本 --once 登录采样并写出 JSON/CSV 和终端汇总 |
+| `test_rtmp_reconnect_metrics` | RTMP 重连尝试/成功/失败写入统一 metrics 计数器 |
+| `test_analysis_loop_counts_engine_failures` | 引擎提交后返回 None 时记录 engine_failures |
+
 ### H. Web 接口、页面与可选真实模型端到端（18 个）
 
 验证登录会话、图片/批量上传、配置/用户/诊断接口、页面必要钩子；可选的真实检测器（桩引擎）端到端验证 auto 执子、朝向和记谱。
@@ -638,9 +650,9 @@ python tests/test_debug.py --interactive
 | `test_upload_original_image_auto_infers_red` | 原图（红方在下）+ auto → 仍判红 |
 | `test_upload_rotated_image_explicit_sides_unchanged` | 显式 red/black 行为不变：black → 黑在下按黑走；red → 红在下按红走 |
 
-### I. 模拟器自动下棋（17 个）
+### I. 模拟器自动下棋（34 个）
 
-验证自动下棋的坐标换算、点击执行、安全边界、对手回合抑制、提交前拦截确认性重搜和分析循环节拍；默认配置关闭，鼠标点击通过注入替身验证，不移动真实鼠标。
+验证自动下棋的坐标换算、点击执行、安全边界、对手回合抑制、提交前拦截确认性重搜、界面状态保护、整局局面历史与变招、多候选过滤和分析循环节拍；默认配置关闭，鼠标点击通过注入替身验证，不移动真实鼠标。
 
 #### `tests/test_auto_play.py`（11 个）
 
@@ -668,6 +680,33 @@ python tests/test_debug.py --interactive
 | `test_auto_play_result_still_current_checks_all_conditions` | 复核覆盖棋盘变化、遮挡、低置信度、检测失败以及“己方走子后的确认局面”；全部不通过时拒绝点击。 |
 | `test_new_game_initial_position_resets_stale_wait_state` | 标准初始局面复位上一盘残留的预期局面/执子/箭头；执黑时初始局面去重不搜索、红方单步回应后才 submit；执红时直接 submit；当前局刚在初始局面点击的预期局面保留，初始局面去重、己方落子后确认跳过。 |
 | `test_analysis_loop_recovers_from_stale_state_on_new_game` | 真实 analysis_loop 从上一盘残留预期状态恢复：新局初始局面（执黑）不搜索，红方首着后搜索并点击，预期状态更新为黑方落子后的局面。 |
+
+#### `tests/test_ui_state.py`（5 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_ui_state_detector_matches_templates_and_keeps_playing_for_normal_frame` | 765 宽与 1080×1920 缩放帧都能匹配结果页/3D 结算/断线模板；空白或正常对局帧保持 playing，关闭检测器不拦截。 |
+| `test_ui_state_detector_generic_modal_and_extension_template` | 中央大面板可识别为阻塞遮罩；blocking_*.png 扩展模板自动加载。 |
+| `test_analysis_loop_blocks_ui_state_and_resumes_after_playing` | 真实分析循环遇到结果页帧不检测/不提交引擎并累计拦截帧数，恢复对局后重新分析。 |
+| `test_auto_play_fresh_check_rejects_ui_blocked_frame` | 点击前复核发现结果页时直接拒绝自动点击、不再检测棋盘。 |
+| `test_ui_state_diagnostics_and_status_show_blocked_page` | 诊断接口、状态接口、首页与诊断页显示界面保护状态/原因和拦截帧数。 |
+
+#### `tests/test_variation.py`（12 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_variation_tracker_repeat_count_includes_first_and_resets` | 连续稳定帧不重复计数；同一局面第 2 次到达触发，阈值 3 时第 3 次触发；新局清空历史。 |
+| `test_variation_tracker_clears_history_when_browsing_back_to_last_decision` | 回到上一次决策局面视为悔棋：清空局面历史并从该局面重新计数。 |
+| `test_variation_covers_longer_our_turn_cycles` | 我方决策局面经过 2/4/6 个不同局面循环后第 2 次到达即触发变招。 |
+| `test_filter_variation_candidates_rejects_used_repeated_and_invalid` | 候选过滤排除已用走法、走子后回到已出现局面、无法计算走法的候选。 |
+| `test_finish_analysis_variation_only_when_requested_keeps_manual_best` | 手动分析默认仍用引擎最佳着；只有请求变招时才发起 MultiPV 并换招。 |
+| `test_finish_analysis_variation_without_alternative_marks_autoplay_pause` | 没有可替代走法时保留最佳着供展示，但标记 no_alternative 让自动点击暂停。 |
+| `test_parse_uci_info_multipv` | UCI info 解析 multipv 序号、候选走法与评分。 |
+| `test_engine_requests_and_parses_multipv` | 引擎收到 MultiPV 请求时返回按序候选，并在后续普通搜索恢复 MultiPV=1。 |
+| `test_variation_config_defaults_and_clamping` | 变招默认关闭、阈值默认 2，字符串布尔与 2–10 夹取生效。 |
+| `test_settings_page_exposes_variation_controls_and_saves` | 设置页展示变招开关/阈值，POST /api/config 持久化并回显。 |
+| `test_analysis_loop_triggers_variation_on_second_occurrence` | 自动下棋 4 步循环回到同一局面：第 2 次请求多候选、排除已用走法并点击替代着，记录触发/选出/点击计数。 |
+| `test_maybe_auto_play_pauses_without_alternative` | 无替代走法时只暂停自动点击并给出说明，不改变预期局面；普通结果仍可点击。 |
 
 ### J. MuMu IPC 增强控制（18 个）
 
@@ -769,8 +808,8 @@ python tests/test_debug.py --interactive
 
 - **真实引擎/模型端到端**：默认套件使用假进程和桩检测；可增加显式环境变量开关的 `Pikafish + ONNX` 端到端用例（真实开局、悔棋/换局、GPU/CPU provider）。
 - **浏览器 DOM/真实移动端**：`test_voice_wake_lock.py` 在 Node 中验证脚本事件与锁对象，尚未覆盖真实浏览器点击、语音权限弹窗、蓝牙音频路由与屏幕实际常亮；可用 Playwright/真机人工验收补充。
-- **真实视频流/模拟器**：当前用假帧和假流处理器验证地址切换与重建，尚无真实 RTMP 推拉流、断线重连、模拟器窗口捕捉集成测试。
-- **自动下棋真实窗口**：自动下棋的坐标和回合逻辑通过假窗口/注入 clicker 验证，尚未在真实 MuMu/雷电窗口上做鼠标、DPI 缩放、窗口焦点和点击生效时延的端到端校验；这部分适合作为下一步双盘性能观察的实机验收。
+- **真实视频流/模拟器**：已加入监控脚本和统一指标（`scripts/monitor/monitor.py`、`test_monitoring.py`），但测试仍用假帧/假流验证地址切换与重建；尚无真实 RTMP 录制回放、断线重连、模拟器窗口捕捉集成测试。眼镜视角识别率排查（含失败帧）仍待 issue #2 T04。
+- **自动下棋真实窗口**：自动下棋的坐标和回合逻辑通过假窗口/注入 clicker 验证；已在真实 MuMu 上做过手工观察（点击前复核、新局复位、MuMu IPC 等），但鼠标、DPI 缩放、窗口焦点和点击生效时延的自动化端到端验收仍待补强。
 - **性能回归**：已有回放 runner 与阶段耗时/计数输出，但未设置硬件相关的 CI 性能阈值；建议固定硬件和回放集，对 `--realtime` 的 `detect_ms`/`engine_ms`/跳过率做趋势对比。
 - **覆盖率与静态质量**：未配置 pytest-cov/ruff 门禁；可先引入 `pytest-cov` 生成报告，重点关注实时循环、异常分支和浏览器脚本的遗漏路径。
 - **真实硬件/长稳测试**：长时运行（数小时）内存/线程/引擎重启、多个并发上传、手机浏览器后台切换与 Wake Lock 自动恢复，适合作为发布前人工/soak 测试补充。

@@ -88,6 +88,9 @@ DEFAULT_CONFIG = {
     'allow_mock_detector': False,
     # 仅模拟器输入：引擎分析完成后自动点击走法起点/终点（默认关闭）
     'auto_play': False,
+    # 自动下棋变招：同一局面第 N 次轮到我方时选替代着（默认关闭）
+    'variation_enabled': False,
+    'variation_threshold': 2,
     # 仅模拟器输入的控制方式：window=窗口截图+pyautogui（默认、通用）；
     # mumu_ipc=MuMu 外部渲染器增强（仅 MuMu，需先检测通过）
     'emulator_control_mode': 'window',
@@ -141,6 +144,9 @@ FRAME_DIFF_RANGE = (0.0, 10000.0)
 # 稳定帧闸门参数范围
 STABLE_FRAME_RANGE = (1, 30)
 MIN_CONFIDENCE_RANGE = (0.0, 1.0)
+
+# 变招触发次数（含首次；第 2 次即换招，可配置 2–10）
+VARIATION_THRESHOLD_RANGE = (2, 10)
 
 
 def config_path() -> Path:
@@ -330,6 +336,9 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     result['min_confidence'] = _clamp_float(
         result.get('min_confidence'), MIN_CONFIDENCE_RANGE,
         DEFAULT_CONFIG['min_confidence'])
+    result['variation_threshold'] = _clamp_int(
+        result.get('variation_threshold'),
+        VARIATION_THRESHOLD_RANGE, DEFAULT_CONFIG['variation_threshold'])
 
     # 引擎 UCI 选项（Threads/Hash），未知选项忽略
     result['uci_options'] = _normalize_uci_options(result.get('uci_options'))
@@ -341,6 +350,8 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     result['enable_tunnel'] = _to_bool(result['enable_tunnel'])
     result['allow_mock_detector'] = _to_bool(result.get('allow_mock_detector', False))
     result['auto_play'] = _to_bool(result.get('auto_play', False))
+    result['variation_enabled'] = _to_bool(
+        result.get('variation_enabled', False))
 
     return result
 

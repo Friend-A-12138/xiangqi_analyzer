@@ -11,6 +11,13 @@
     </div>
 </div>
 
+{% if diag.ui and diag.ui.blocked %}
+<div class="alert alert-warning" role="alert">
+    <strong><i class="bi bi-shield-exclamation"></i> 界面保护：</strong>
+    当前识别到 {{ diag.ui.label }}，已暂停引擎提交和自动下棋；累计拦截 {{ diag.ui.blocked_frames }} 帧。
+</div>
+{% endif %}
+
 <div class="row mb-4">
     <div class="col-lg-6">
         <div class="card h-100">
@@ -50,7 +57,16 @@
                 {% if warm.message %}<p class="mb-1 small text-warning">{{ warm.message }}</p>{% endif %}
                 <p class="mb-1 small">我方执子模式：{{ diag.player_side }}</p>
                 <p class="mb-1 small">输入源：{{ diag.frame_diff.source_type }}，场景帧差阈值：{{ diag.frame_diff.threshold }}</p>
-                <p class="mb-0 small">稳定帧闸门：连续 {{ diag.gate.stable_frame_count }} 帧一致才提交引擎，最低置信度 {{ diag.gate.min_confidence }}</p>
+                <p class="mb-1 small">稳定帧闸门：连续 {{ diag.gate.stable_frame_count }} 帧一致才提交引擎，最低置信度 {{ diag.gate.min_confidence }}</p>
+                <p class="mb-1 small">界面保护：{{ diag.ui.label }}
+                    {% if diag.ui.blocked %}<span class="badge bg-warning text-dark">暂停中</span>{% else %}<span class="badge bg-success">正常</span>{% endif %}
+                    （累计拦截 {{ diag.ui.blocked_frames }} 帧{% if diag.ui.matched %}，来源 {{ diag.ui.matched }}{% endif %}）</p>
+                <p class="mb-1 small">变招：{{ '已开启' if diag.variation.enabled else '已关闭' }}，触发阈值 {{ diag.variation.threshold }}（含首次） ·
+                    局面记录 {{ diag.variation.positions }} · 重复局面 {{ diag.variation.repeated_positions }}</p>
+                <p class="mb-0 small">变招触发 {{ diag.variation.triggered }} 次 · 选出替代着 {{ diag.variation.alternative_chosen }} 次 ·
+                    实际点击 {{ diag.variation.alternative_clicked }} 次 · 无替代暂停 {{ diag.variation.no_alternative }} 次
+                    · 悔棋/回退清空历史 {{ diag.variation.history_resets }} 次
+                    {% if diag.variation.pause_reason %}<span class="text-warning">{{ diag.variation.pause_reason }}</span>{% endif %}</p>
             </div>
         </div>
     </div>

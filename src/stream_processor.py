@@ -12,6 +12,8 @@ import logging
 from typing import Optional, Tuple, Callable
 from pathlib import Path
 
+from .metrics import metrics
+
 logger = logging.getLogger(__name__)
 
 
@@ -83,6 +85,7 @@ class RTMPStreamProcessor:
             self.cap = cv2.VideoCapture(self.stream_url)
             
             if not self.cap.isOpened():
+                metrics.count('rtmp_start_failures')
                 logger.error(f"无法打开视频流: {self.stream_url}")
                 return False
             
@@ -95,6 +98,7 @@ class RTMPStreamProcessor:
                 self.fps = 30  # 默认FPS
             
             logger.info(f"视频流打开成功 - 分辨率: {self.width}x{self.height}, FPS: {self.fps}")
+            metrics.count('rtmp_starts')
             
             # 启动读取线程
             self.running = True
@@ -108,6 +112,7 @@ class RTMPStreamProcessor:
                 time.sleep(0.1)
             
             if self.frame_queue.empty():
+                metrics.count('rtmp_start_failures')
                 logger.error("等待第一帧超时")
                 self.stop()
                 return False
@@ -116,6 +121,7 @@ class RTMPStreamProcessor:
             return True
             
         except Exception as e:
+            metrics.count('rtmp_start_failures')
             logger.error(f"启动流处理器失败: {e}")
             return False
     
@@ -126,12 +132,14 @@ class RTMPStreamProcessor:
                 ret, frame = self.cap.read()
                 
                 if not ret:
+                    metrics.count('rtmp_read_failures')
                     logger.warning("无法读取视频帧，尝试重新连接...")
                     time.sleep(1)
                     self._reconnect()
                     continue
                 
                 self.frame_count += 1
+                metrics.count('rtmp_frames_read')
                 
                 # 如果队列满了，移除最旧的帧
                 if self.frame_queue.full():
@@ -152,6 +160,7 @@ class RTMPStreamProcessor:
     
     def _reconnect(self):
         """重新连接视频流"""
+        metrics.count('rtmp_reconnect_attempts')
         try:
             if self.cap:
                 self.cap.release()
@@ -159,11 +168,14 @@ class RTMPStreamProcessor:
             self.cap = cv2.VideoCapture(self.stream_url)
             
             if self.cap.isOpened():
+                metrics.count('rtmp_reconnect_success')
                 logger.info("重新连接成功")
             else:
+                metrics.count('rtmp_reconnect_failures')
                 logger.error("重新连接失败")
                 
         except Exception as e:
+            metrics.count('rtmp_reconnect_failures')
             logger.error(f"重新连接出错: {e}")
     
     def get_latest_frame(self) -> Optional[np.ndarray]:

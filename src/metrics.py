@@ -76,6 +76,7 @@ class MetricsCollector:
                 result[name] = {
                     'count': count,
                     'mean_ms': (entry['total'] / count * 1000.0) if count else 0.0,
+                    'total_ms': entry['total'] * 1000.0,
                     'min_ms': entry['min'] * 1000.0,
                     'max_ms': entry['max'] * 1000.0,
                     'last_ms': entry['last'] * 1000.0,

@@ -61,6 +61,15 @@
                         </span>
                     </div>
                 </div>
+
+                <div id="ui-guard-alert" class="alert alert-warning d-none py-2 small" role="status">
+                    <i class="bi bi-shield-exclamation"></i>
+                    <span id="ui-guard-text"></span>
+                </div>
+                <div id="variation-pause-alert" class="alert alert-info d-none py-2 small" role="status">
+                    <i class="bi bi-arrow-repeat"></i>
+                    <span id="variation-pause-text"></span>
+                </div>
                 
                 <div class="mb-3">
                     <label class="form-label">信号源</label>
@@ -187,7 +196,17 @@ document.addEventListener('DOMContentLoaded', function() {
     // 监听Socket事件
     socket.on('status', function(data) {
         isRunning = data.running;
+        updateUiGuard(data);
+        updateVariationPause(data);
         updateUI();
+    });
+
+    socket.on('ui_state', function(data) {
+        updateUiGuard(data);
+    });
+
+    socket.on('auto_play_state', function(data) {
+        updateVariationPause(data);
     });
     
     socket.on('preview', function(data) {
@@ -230,9 +249,45 @@ function updateStatus() {
         .then(response => response.json())
         .then(data => {
             isRunning = data.running;
+            updateUiGuard(data);
+            updateVariationPause(data);
             updateUI();
         })
         .catch(error => console.error('Error:', error));
+}
+
+// 显示/隐藏界面保护暂停提示
+function updateUiGuard(data) {
+    const alertEl = document.getElementById('ui-guard-alert');
+    const textEl = document.getElementById('ui-guard-text');
+    if (!alertEl || !textEl) return;
+    const state = (data && data.ui_state) ? data.ui_state : (data || {});
+    const blocked = state.blocked === true ||
+        (typeof state.state === 'string' && state.state !== 'playing');
+    if (blocked) {
+        alertEl.classList.remove('d-none');
+        textEl.textContent = '界面保护：识别到' + (state.label || '非对局界面') +
+            '，已暂停引擎提交和自动下棋。';
+    } else {
+        alertEl.classList.add('d-none');
+        textEl.textContent = '';
+    }
+}
+
+// 显示/隐藏变招暂停自动点击提示
+function updateVariationPause(data) {
+    const alertEl = document.getElementById('variation-pause-alert');
+    const textEl = document.getElementById('variation-pause-text');
+    if (!alertEl || !textEl) return;
+    const reason = (data && (data.auto_play_paused_reason ||
+        (data.auto_play_paused_reason === '' ? '' : data.paused_reason))) || '';
+    if (reason) {
+        alertEl.classList.remove('d-none');
+        textEl.textContent = '自动下棋：' + reason;
+    } else {
+        alertEl.classList.add('d-none');
+        textEl.textContent = '';
+    }
 }
 
 // 更新UI

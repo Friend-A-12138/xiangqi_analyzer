@@ -29,6 +29,7 @@ from src.chess_analyzer import XiangqiAnalyzer  # noqa: E402
 from src.config import (frame_diff_threshold_for, load_config,
                         normalize_config)  # noqa: E402
 from src.metrics import metrics  # noqa: E402
+from src.monitoring import build_monitor_counts  # noqa: E402
 from src.realtime_pipeline import (board_tracking_from_prepared,
                                    check_frame_change, evaluate_prepared)  # noqa: E402
 from src.stable_gate import StableFrameGate  # noqa: E402
@@ -181,6 +182,8 @@ def main(argv=None):
                                     'fen', decision.fen)
                                 realtime_last_side = result.get(
                                     'player_side', prepared.get('player_side'))
+                            else:
+                                metrics.count('engine_failures')
                 wall = time.perf_counter() - start
                 inner = (result or prepared or {}).get('timings') or {}
                 row = {
@@ -234,27 +237,9 @@ def main(argv=None):
         'wall': summarize_wall(rows),
     }
     if args.realtime:
-        rejected_total = sum(counters.get(name, 0) for name in (
-            'gate_rejected_occluded', 'gate_rejected_confidence',
-            'gate_rejected_invalid'))
         summary['realtime_counts'] = {
             'frames': len(rows),
-            'detections': counters.get('detect_calls', 0),
-            'frame_diff_checked': counters.get('frame_diff_checked', 0),
-            'frame_diff_skipped': counters.get('frame_diff_skipped', 0),
-            'frame_diff_changed': counters.get('frame_diff_changed', 0),
-            'gate_checked': counters.get('gate_checked', 0),
-            'gate_waiting': counters.get('gate_waiting', 0),
-            'gate_rejected_occluded': counters.get(
-                'gate_rejected_occluded', 0),
-            'gate_rejected_confidence': counters.get(
-                'gate_rejected_confidence', 0),
-            'gate_rejected_invalid': counters.get(
-                'gate_rejected_invalid', 0),
-            'gate_rejected_total': rejected_total,
-            'gate_passed': counters.get('gate_passed', 0),
-            'fen_dedup_skipped': counters.get('fen_dedup_skipped', 0),
-            'engine_submitted': counters.get('engine_submitted', 0),
+            **build_monitor_counts(counters),
         }
 
     print('\n=== 汇总 ===')
