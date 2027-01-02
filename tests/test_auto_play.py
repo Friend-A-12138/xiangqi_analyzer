@@ -304,7 +304,8 @@ def test_analysis_loop_triggers_auto_play_after_engine_result(
                 'timings': {'detect': 0.01, 'recognize': 0.01},
             }
 
-        def finish_analysis(self, prepared, think_time=2000, progress_callback=None):
+        def finish_analysis(self, prepared, think_time=2000,
+                            progress_callback=None, **kwargs):
             self.search_calls += 1
             result = dict(prepared)
             result.update({
@@ -390,7 +391,8 @@ def test_analysis_loop_skips_engine_for_own_move_and_resumes(
                 'timings': {'detect': 0.01, 'recognize': 0.01},
             }
 
-        def finish_analysis(self, prepared, think_time=2000, progress_callback=None):
+        def finish_analysis(self, prepared, think_time=2000,
+                            progress_callback=None, **kwargs):
             self.search_calls += 1
             fen = prepared['fen']
             if fen == board_to_fen(board_a):

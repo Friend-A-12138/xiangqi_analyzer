@@ -25,6 +25,7 @@ from .xiangqi_rules import is_in_check, opponent_side
 VARIATION_THRESHOLD_RANGE = (4, 10)
 DEFAULT_VARIATION_THRESHOLD = 4
 DEFAULT_VARIATION_MULTIPV = 4
+DEFAULT_VARIATION_MAX_SCORE_LOSS_CP = 100
 
 
 @dataclass(frozen=True)
@@ -219,17 +220,56 @@ def _is_winning_mate_score(score) -> bool:
         return False
 
 
+def score_to_centipawns(score) -> Optional[float]:
+    """把引擎评分换算成可按大小比较的 centipawn 数值。
+
+    普通评分从“分”换算为 centipawn（100 = 1.00 分）；MateInN 按必胜/必败
+    量级处理，使任何将杀优先于普通评分，同时更短的正向将杀更优。
+    """
+    if isinstance(score, bool):
+        return None
+    if isinstance(score, (int, float)):
+        return float(score) * 100.0
+    if not isinstance(score, str):
+        return None
+    text = score.strip().lower()
+    if not text.startswith('matein'):
+        return None
+    try:
+        moves = int(text[len('matein'):])
+    except ValueError:
+        return None
+    if moves > 0:
+        return 100000.0 - min(moves, 999) * 100.0
+    if moves < 0:
+        return -100000.0 + min(abs(moves), 999) * 100.0
+    return 0.0
+
+
 def filter_long_check_candidates(candidates: Sequence, board,
-                                 our_side: str):
+                                 our_side: str, *,
+                                 max_score_loss_cp=None,
+                                 original_best_move: Optional[str] = None,
+                                 original_score=None):
     """过滤长将变招候选：返回 (可用候选, 被排除候选)。
 
     只排除“继续将军且不是必胜将杀”的候选，不按历史已走/历史局面排除。
+    传入 max_score_loss_cp/original_score 时，还排除相对原最佳评分下降
+    超过上限的候选；没有可比评分时不替用户选择未知质量的替代着。
     没有棋盘或无法计算走子结果时保守排除，避免没有证据就自动换步。
     """
     allowed: List[dict] = []
     rejected: List[dict] = []
     seen_moves = set()
     opponent = opponent_side(our_side)
+    enforce_score_limit = max_score_loss_cp is not None
+    try:
+        score_limit = float(max_score_loss_cp) if enforce_score_limit else None
+    except (TypeError, ValueError):
+        score_limit = None
+        enforce_score_limit = False
+    original_cp = (
+        score_to_centipawns(original_score) if enforce_score_limit else None)
     for raw in candidates or ():
         candidate = {'move': raw} if isinstance(raw, str) else dict(raw or {})
         move = candidate.get('move')
@@ -250,6 +290,31 @@ def filter_long_check_candidates(candidates: Sequence, board,
                 and not _is_winning_mate_score(candidate.get('score'))):
             rejected.append({'move': move, 'reason': 'continues_check'})
             continue
+        if enforce_score_limit:
+            # 原最佳着本身允许保留；其它候选需要已知评分来证明质量。
+            if move != original_best_move:
+                candidate_cp = score_to_centipawns(candidate.get('score'))
+                if candidate_cp is None:
+                    rejected.append({
+                        'move': move, 'reason': 'missing_score',
+                        'score': candidate.get('score'),
+                    })
+                    continue
+                if original_cp is None:
+                    rejected.append({
+                        'move': move, 'reason': 'missing_original_score',
+                        'score': candidate.get('score'),
+                    })
+                    continue
+                score_loss = original_cp - candidate_cp
+                if score_loss > score_limit + 1e-6:
+                    rejected.append({
+                        'move': move, 'reason': 'score_limit_exceeded',
+                        'score': candidate.get('score'),
+                        'score_loss_cp': round(score_loss, 1),
+                    })
+                    continue
+                candidate['score_loss_cp'] = max(0.0, round(score_loss, 1))
         candidate['move'] = move
         candidate['outcome_fen'] = board_to_fen(after)
         allowed.append(candidate)

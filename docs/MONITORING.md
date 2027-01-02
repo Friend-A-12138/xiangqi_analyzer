@@ -82,8 +82,13 @@ python scripts/monitor/monitor.py --duration 120 --interval 2
 | `variation_triggered` | 检测到我方单方长将形成三个完整循环（同一局面出现 4 次）、请求引擎非将军候选的次数；普通重复局面不计 |
 | `variation_alternative_chosen` | 长将规则变招过滤后选出非将军候选（或必胜将杀候选）的结果数 |
 | `variation_clicked` | 自动下棋实际点击了长将规则变招替代着的次数 |
-| `variation_no_alternative` | 长将规则变招触发但没有不继续将军的候选、暂停自动点击的次数 |
+| `variation_no_alternative` | 长将规则变招触发但没有合格候选（没有不继续将军的候选，或候选评分下降超过上限/缺少可比评分）、暂停自动点击的次数 |
 | `variation_history_reset` | 检测到回到上一次决策局面（悔棋/回退）而清空局面历史的次数 |
+| `game_history_used` | 引擎搜索实际携带经回放校验的完整双方走子历史的次数 |
+| `game_history_move_appended` | 应用历史跟踪器追加的走子数（我方点击与对手单步回应；非法/重复点击不计） |
+| `game_history_reset` | 完整历史因漏帧、悔棋、轮次变化或不连续而重置为当前 FEN 的次数 |
+| `ponder_started` | 等待对手时启动 UCI 后台思考的次数 |
+| `ponder_hits` | 当前请求与后台 Ponder 的 FEN/轮次/think_time/MultiPV/历史指纹完全匹配，成功 `ponderhit` 并复用的次数 |
 
 ### RTMP 采集
 

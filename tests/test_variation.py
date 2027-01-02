@@ -12,7 +12,8 @@ from src.chess_analyzer import (PikafishEngine, XiangqiAnalyzer,
                                 parse_uci_info)
 from src.config import default_config, normalize_config
 from src.variation import (VariationTracker,
-                           filter_long_check_candidates)
+                           filter_long_check_candidates,
+                           score_to_centipawns)
 from src.xiangqi_rules import is_in_check
 
 FEN_START = 'rnbakabnr/9/1c5c1/p1p1p1p1p/9/9/P1P1P1P1P/1C5C1/9/RNBAKABNR'
@@ -181,6 +182,36 @@ def test_filter_long_check_candidates_only_rejects_continuing_check():
         [{'move': 'd8e8', 'score': 0.5}], None, 'red')
     assert allowed == []
     assert rejected[0]['reason'] == 'missing_board'
+
+
+def test_filter_long_check_candidates_enforces_score_loss_limit():
+    """不继续将军但评分下降超限的候选不能被选为替代着。"""
+    board = _expand(LONG_CHECK_A)
+    candidates = [
+        {'move': 'd8e8', 'score': 0.5},   # 原最佳，继续将军
+        {'move': 'd8c8', 'score': 0.4},   # 降 0.10，允许
+        {'move': 'd8b8', 'score': 0.2},   # 降 0.30，超过 0.20 上限
+        {'move': 'd8a8', 'score': None},  # 评分缺失，不能证明质量
+    ]
+    allowed, rejected = filter_long_check_candidates(
+        candidates, board, 'red', max_score_loss_cp=20,
+        original_best_move='d8e8', original_score=0.5)
+    assert [item['move'] for item in allowed] == ['d8c8']
+    reasons = {item['move']: item['reason'] for item in rejected}
+    assert reasons['d8e8'] == 'continues_check'
+    assert reasons['d8b8'] == 'score_limit_exceeded'
+    assert reasons['d8a8'] == 'missing_score'
+
+    # 如果唯一不将军的候选低于评分上限，应返回无可用替代。
+    allowed, rejected = filter_long_check_candidates(
+        [candidates[0], candidates[2]], board, 'red',
+        max_score_loss_cp=20, original_best_move='d8e8',
+        original_score=0.5)
+    assert allowed == []
+    assert any(item['reason'] == 'score_limit_exceeded'
+               for item in rejected)
+    assert score_to_centipawns('MateIn2') > score_to_centipawns(0.5)
+    assert score_to_centipawns('MateIn-1') < score_to_centipawns(-0.5)
 
 
 def _fake_engine(reply):
@@ -352,6 +383,31 @@ def test_variation_config_defaults_and_clamping():
         'variation_threshold'] == 4
     assert normalize_config({'variation_threshold': 3})[
         'variation_threshold'] == 4
+    assert config['variation_max_score_loss'] == 100
+    assert normalize_config({'variation_max_score_loss': 999})[
+        'variation_max_score_loss'] == 500
+    assert normalize_config({'variation_max_score_loss': -5})[
+        'variation_max_score_loss'] == 0
+
+
+def test_finish_analysis_rule_variation_pauses_when_score_drops_too_much():
+    """评分下降超限时不点击次优替代着，保留原最佳供展示并记录原因。"""
+    prepared = _prepared(_expand(LONG_CHECK_A))
+    reply = {
+        'best_move': 'd8e8', 'score': 0.5,
+        'candidates': [
+            {'move': 'd8e8', 'score': 0.5},
+            {'move': 'd8c8', 'score': 0.2},
+        ],
+    }
+    result, _ = _finish_with(
+        reply, prepared, multipv=4, rule_variation='long_check',
+        max_score_loss_cp=20)
+    assert result['best_move'] == 'd8e8'
+    assert result['variation']['alternative_found'] is False
+    assert result['variation']['reason'] == (
+        'no_alternative_within_score_limit')
+    assert result['variation']['selected_move'] is None
 
 
 def test_settings_page_exposes_variation_controls_and_saves(tmp_path):
@@ -366,19 +422,24 @@ def test_settings_page_exposes_variation_controls_and_saves(tmp_path):
     assert '手动分析仍显示最佳着' in page
     assert '单方长将' in page
     assert 'min="4"' in page
+    assert 'variation-max-score-loss' in page
+    assert '规则变招允许的最大评分下降' in page
 
     response = client.post('/api/config', json={
         'variation_enabled': True,
         'variation_threshold': 5,
+        'variation_max_score_loss': 250,
     })
     body = response.get_json()
     assert response.status_code == 200
     assert body['success'] is True
     assert webapp.analysis_config['variation_enabled'] is True
     assert webapp.analysis_config['variation_threshold'] == 5
+    assert webapp.analysis_config['variation_max_score_loss'] == 250
     page = client.get('/settings').get_data(as_text=True)
     assert 'checked' in page
     assert 'value="5"' in page
+    assert 'value="250"' in page
 
 
 class _StopLoop(Exception):
@@ -522,12 +583,26 @@ def test_analysis_loop_triggers_rule_variation_after_three_long_check_cycles(
         else:
             assert 'multipv' not in kwargs
             assert 'rule_variation' not in kwargs
+    # 第一次只是当前残局；每次点击和对手一步都补齐后，引擎看到完整循环。
+    assert 'move_history' not in analyzer.finish_calls[0]
+    assert analyzer.finish_calls[1]['move_history']['moves'] == [
+        'd8e8', 'e9d9']
+    assert analyzer.finish_calls[6]['move_history']['moves'] == [
+        'd8e8', 'e9d9', 'e8d8', 'd9e9',
+        'd8e8', 'e9d9', 'e8d8', 'd9e9',
+        'd8e8', 'e9d9', 'e8d8', 'd9e9',
+    ]
+    assert analyzer.finish_calls[1]['move_history']['base_fen'] == (
+        LONG_CHECK_A)
     assert len(clicks) == 14
     counters = webapp.metrics.snapshot()['counters']
     assert counters['variation_triggered'] == 1
     assert counters['variation_alternative_chosen'] == 1
     assert counters['variation_clicked'] == 1
     assert counters.get('variation_no_alternative', 0) == 0
+    assert counters.get('game_history_used', 0) == 6
+    assert counters.get('game_history_move_appended', 0) == 13
+    assert counters.get('game_history_reset', 0) == 0
     assert webapp.variation_tracker.snapshot()['positions'] == 2
     assert webapp.variation_tracker.snapshot()['max_occurrence'] == 4
     assert webapp.variation_tracker.snapshot()['repeated_positions'] == 2

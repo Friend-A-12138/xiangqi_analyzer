@@ -27,6 +27,7 @@ xiangqi_analyzer/
 │   ├── mumu_ipc.py               # 可选 MuMu IPC 增强控制（外部渲染器截图/触控、前置检测）
 │   ├── ui_state.py               # 结算/3D 结算/断线/阻塞弹窗识别
 │   ├── variation.py              # 自动下棋局面历史、单方长将循环判定与规则变招候选过滤
+│   ├── game_history.py           # 完整双方走子历史、基准 FEN + moves 回放校验
 │   ├── xiangqi_rules.py          # 将/帅被将军判断（规则变招用）
 │   ├── monitoring.py             # 监控/回放共用计数与成功率汇总
 │   └── tunnel_service.py         # ngrok/frp 内网穿透
@@ -54,7 +55,8 @@ xiangqi_analyzer/
 | 模块 | 职责 |
 |---|---|
 | `src/config.py` | 默认配置、`normalize_config` 校验、读写 `config/config.json`、CLI 合并 |
-| `src/chess_analyzer.py` | `PikafishEngine`（UCI 交互、Threads/Hash 下发、崩溃重启）、`ChessboardDetector`（子模块包装、provider 注入、朝向统一）、`XiangqiAnalyzer`（分析主流程） |
+| `src/chess_analyzer.py` | `PikafishEngine`（UCI 交互、Threads/Hash/规则模式、完整历史 `position ... moves`、`go ponder/ponderhit/stop`、崩溃重启）、`ChessboardDetector`（子模块包装、provider 注入、朝向统一）、`XiangqiAnalyzer`（分析主流程） |
+| `src/game_history.py` | 记录基准 FEN + 双方 UCI 走法；每步回放验证棋盘/轮次，不一致时重置；为引擎提供经校验的历史指纹 |
 | `src/board_view.py` | FEN 顺序 ↔ 显示顺序（执黑旋转 180°），输出 `view/squares_view/orientation` |
 | `src/board_render.py` | 棋盘行列 → 像素坐标、单应性投影回原图、按格子比例绘制箭头 |
 | `src/xiangqi_notation.py` | 坐标走法 → 中文记谱（红中/黑阿、进退平、同列多子） |
@@ -71,17 +73,18 @@ xiangqi_analyzer/
   → ChessboardDetector.detect（透视变换 + 棋子分类，ONNX provider 由 onnx_runtime 决定）
   → 统一成 FEN 顺序 → _board_to_fen
   → XiangqiAnalyzer（中文记谱、箭头坐标）
-  → PikafishEngine（UCI 搜索，Threads/Hash 已在启动时设置）
+  → PikafishEngine（UCI 搜索，Threads/Hash/规则模式已设置；自动下棋可携带完整历史）
   → analyze_image 结果：
       fen / board / view / squares_view / orientation /
       best_move / best_move_cn / arrow / detect_time / confidence
   → web/app.py serialize_result → JSON / WebSocket
 ```
 
-实时分析链路额外有两处优化：
+实时分析链路额外有三处优化：
 
 1. 帧差分：`frame_diff_threshold` 以下跳过检测与引擎；
 2. 服务端在预览帧上叠加箭头，前端棋盘用 SVG 叠加（坐标取自 `squares_view`）。
+3. 自动下棋在等待对手时可后台 Ponder（默认关闭）；只有 FEN/轮次/think_time/MultiPV/历史完全匹配才复用，否则取消。
 
 ## 🧱 第三方代码规则
 
@@ -92,7 +95,7 @@ xiangqi_analyzer/
 
 ## 🧪 测试结构
 
-- `tests/`：pytest 套件（当前收集 350 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制 10 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
+- `tests/`：pytest 套件（当前收集 368 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制、Pikafish 适配与真实棋谱 11 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
 - `test_system.py`：独立系统冒烟（模块、目录/文件、类与路由、依赖版本，共 8 项）。
 - `tests/test_debug.py`、`tests/test_pikafish.py`：脚本式调试/真实引擎检查，默认被 `pytest.ini` 排除，需手动运行。
-- 完整测试策略、测试方案、测试点、10 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。
+- 完整测试策略、测试方案、测试点、11 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。

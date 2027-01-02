@@ -24,11 +24,13 @@
 
 | 功能 | 文件 | 说明 |
 |---|---|---|
-| UCI 封装 | `src/chess_analyzer.py` | 启动下发 `Threads/Hash`、崩溃自动重启 |
+| UCI 封装 | `src/chess_analyzer.py` | 启动下发 `Threads/Hash/Repetition Rule`、崩溃自动重启；支持 `go ponder/ponderhit/stop` |
+| 完整对局历史 | `src/game_history.py`、`src/chess_analyzer.py`、`web/app.py` | 自动下棋记录基准 FEN + 双方完整 UCI 走法；搜索前回放校验棋盘和轮次，发送 `position fen ... moves ...`；悔棋/漏帧/不一致时退化为当前 FEN |
+| Ponder（默认关闭） | `src/chess_analyzer.py`、`web/app.py` | 等待对手时按 `bestmove ... ponder` 的预测着法后台搜索；只有 FEN、轮次、think_time、MultiPV 与历史指纹全匹配才 `ponderhit` 复用，否则停止并用实际局面搜索；超时/停止/新局取消 |
 | 走子方 | 配置 `player_side` | 传给引擎（red→红方走子、black→黑方走子）；`auto` 按原图红帅/黑将的上下位置推断用户方，连续 3 帧一致才切换 |
 | 帧差分 | `src/frame_diff.py` | 160×120 灰度签名 + MSE 阈值，跳过无变化画面 |
 | 实时推送 | `web/app.py` | SocketIO 推送结果，预览帧服务端叠加箭头 |
-| 自动下棋与规则变招 | `src/auto_player.py`、`src/variation.py`、`src/xiangqi_rules.py`、`src/ui_state.py`、`web/app.py` | MuMu IPC/窗口点击、点击前复核、等待对手单步校验；仅当我方连续将军形成三个完整循环（同一局面出现 4 次，阈值 4–10）时过滤 MultiPV 中继续将军的候选，普通重复和长捉/长杀等复杂棋例不自动改走；无替代时只暂停自动点击；结算/3D 结算/断线/阻塞弹窗安全暂停 |
+| 自动下棋与规则变招 | `src/auto_player.py`、`src/variation.py`、`src/xiangqi_rules.py`、`src/ui_state.py`、`web/app.py` | MuMu IPC/窗口点击、点击前复核、等待对手单步校验；完整历史交给引擎按规则模式判断长将/长捉；应用层仍保留单方长将三轮循环的 MultiPV 兜底，并限制候选相对原最佳的评分下降（默认 100cp）；无合格候选时只暂停自动点击；结算/3D 结算/断线/阻塞弹窗安全暂停 |
 
 ### 4. Web 与运维
 
@@ -55,13 +57,16 @@
 | `emulator_control_mode` | `window` | `window` 为通用窗口方式；`mumu_ipc` 为 MuMu IPC 增强（需检测通过） |
 | `mumu_install_path/mumu_instance_index` | 空/0 | MuMu 安装根目录（留空自动探测）与多开实例编号 |
 | `variation_enabled` / `variation_threshold` | false / 4 | 规则变招开关（仅单方长将，自动下棋）与同一局面出现次数（含首次，4–10） |
+| `variation_max_score_loss` | 100 | 变招候选相对原最佳的最大评分下降（centipawn，0–500）；超限暂停自动点击 |
+| `ponder_enabled` / `ponder_max_seconds` | false / 10 | 自动下棋等待对手时的后台思考开关与最长时间（2–60） |
+| `repetition_rule` | `AsianRule` | 新版 Pikafish 的重复/长将长捉规则模式；旧引擎忽略；不等同完整 CXA 2020 或 JJ |
 | `enable_tunnel/tunnel_*` | 关闭/ngrok | 可选 |
 
 ## 🧪 验证结果
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | **350 passed** |
+| `python -m pytest` | **368 passed** |
 | `python test_system.py` | **8/8** |
 | GPU provider 实测 | 会话 provider 为 `['CUDAExecutionProvider','CPUExecutionProvider']` |
 | GPU 加速 | CPU 0.216s → GPU 0.028s（约 7.8×），首次推理 11.9s |
@@ -77,4 +82,7 @@
 - 同列超过 5 个同种棋子属于规则外，记谱返回原因而非猜测；
 - 会话保存在内存，重启后需重新登录（账号本身持久化）；
 - 角色权限未分级，所有登录用户权限相同。
+- 完整走子历史目前只接入模拟器自动下棋；上传来图、手动/屏幕/RTMP 路径仍按当前 FEN 单次搜索。
+- Ponder 默认关闭，实际对局的命中率/CPU/步进收益还需部署后 A/B；只有带完整历史且请求指纹完全匹配时才会复用预测结果。
+- `Repetition Rule` 需要 Pikafish 20270101 等新版；旧引擎会忽略该选项。`ChineseRule` 不是完整 CXA 2020，也不等同于 JJ；应用层没有实现完整棋例裁判。
 - 界面识别使用内置截图模板；模拟器/屏幕等 UI 输入另有通用居中面板检测兜底，RTMP/眼镜 `stream` 输入只用模板（避免把实物棋盘误判成弹窗）。未覆盖的外观/按钮需补充 `assets/ui_templates/blocking_*.png`。T04 的真实 RTMP 录制、回放与失败帧排查已完成，后续识别率事项见 issue #4。

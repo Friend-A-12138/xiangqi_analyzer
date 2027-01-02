@@ -91,6 +91,8 @@ DEFAULT_CONFIG = {
     # 规则变招：仅单方长将时自动改走不继续将军的候选（默认关闭）
     'variation_enabled': False,
     'variation_threshold': 4,
+    # 规则变招的原最佳评分差上限（centipawn；100 = 1.00 分）
+    'variation_max_score_loss': 100,
     # 仅模拟器输入的控制方式：window=窗口截图+pyautogui（默认、通用）；
     # mumu_ipc=MuMu 外部渲染器增强（仅 MuMu，需先检测通过）
     'emulator_control_mode': 'window',
@@ -98,6 +100,9 @@ DEFAULT_CONFIG = {
     'mumu_install_path': '',
     'mumu_instance_index': 0,
     'think_time': 2000,
+    # 等待对手走子时用预测着法提前搜索；默认关闭，先在真实对局评估收益/CPU。
+    'ponder_enabled': False,
+    'ponder_max_seconds': 10,
     'analysis_interval': 3,
     'stability_policy': 'legacy',
     'emulator_stable_frame_count': 2,
@@ -123,6 +128,9 @@ DEFAULT_CONFIG = {
     'min_confidence': 0.5,
     'max_users': 5,
     'uci_options': DEFAULT_UCI_OPTIONS,
+    # Pikafish 2027 新版的重复局面/长将长捉规则模式；旧引擎会忽略该选项。
+    # 默认沿用 Pikafish 的 AsianRule；不能假定 ChineseRule 等于 JJ。
+    'repetition_rule': 'AsianRule',
     'enable_tunnel': False,
     'tunnel_type': 'ngrok',
     'tunnel_config': {
@@ -144,10 +152,15 @@ PLAYER_SIDES = ('red', 'black', 'auto')
 
 # 参数取值范围（与 Web 设置页滑块保持一致）
 THINK_TIME_RANGE = (500, 10000)
+PONDER_MAX_SECONDS_RANGE = (2, 60)
 ANALYSIS_INTERVAL_RANGE = (1, 60)
 STABILITY_POLICIES = ('legacy', 'scene')
 STREAM_ANALYSIS_INTERVAL_RANGE = (0.05, 1.0)
 STREAM_CONSENSUS_WINDOW_RANGE = (0.1, 2.0)
+REPETITION_RULE_OPTIONS = (
+    'AsianRule', 'ChineseRule', 'SkyRule', 'ComputerRule',
+    'YitianRule', 'AllowChase', 'NoJudgement',
+)
 STREAM_CONSENSUS_MIN_SAMPLES_RANGE = (2, 30)
 STREAM_CONSENSUS_MIN_CELL_OBS_RANGE = (1, 30)
 STREAM_CONSENSUS_MAX_OCCLUDED_RANGE = (0, 90)
@@ -164,6 +177,7 @@ MIN_CONFIDENCE_RANGE = (0.0, 1.0)
 
 # 单方长将判定：同一局面出现次数（含首次，至少 4 次 = 3 个完整循环）
 VARIATION_THRESHOLD_RANGE = (4, 10)
+VARIATION_MAX_SCORE_LOSS_RANGE = (0, 500)
 
 
 def config_path() -> Path:
@@ -335,6 +349,9 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     # 数值参数
     result['think_time'] = _clamp_int(
         result['think_time'], THINK_TIME_RANGE, DEFAULT_CONFIG['think_time'])
+    result['ponder_max_seconds'] = _clamp_int(
+        result.get('ponder_max_seconds'), PONDER_MAX_SECONDS_RANGE,
+        DEFAULT_CONFIG['ponder_max_seconds'])
     result['analysis_interval'] = _clamp_int(
         result['analysis_interval'], ANALYSIS_INTERVAL_RANGE,
         DEFAULT_CONFIG['analysis_interval'])
@@ -391,9 +408,17 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     result['variation_threshold'] = _clamp_int(
         result.get('variation_threshold'),
         VARIATION_THRESHOLD_RANGE, DEFAULT_CONFIG['variation_threshold'])
+    result['variation_max_score_loss'] = _clamp_int(
+        result.get('variation_max_score_loss'),
+        VARIATION_MAX_SCORE_LOSS_RANGE,
+        DEFAULT_CONFIG['variation_max_score_loss'])
 
     # 引擎 UCI 选项（Threads/Hash），未知选项忽略
     result['uci_options'] = _normalize_uci_options(result.get('uci_options'))
+    rule_mode = result.get('repetition_rule', DEFAULT_CONFIG['repetition_rule'])
+    if rule_mode not in REPETITION_RULE_OPTIONS:
+        rule_mode = DEFAULT_CONFIG['repetition_rule']
+    result['repetition_rule'] = rule_mode
 
     # ONNX Runtime provider（默认 CUDA -> CPU，运行时按可用性回退）
     result['onnx_providers'] = _normalize_providers(result.get('onnx_providers'))
@@ -404,6 +429,8 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     result['auto_play'] = _to_bool(result.get('auto_play', False))
     result['variation_enabled'] = _to_bool(
         result.get('variation_enabled', False))
+    result['ponder_enabled'] = _to_bool(
+        result.get('ponder_enabled', False))
 
     return result
 

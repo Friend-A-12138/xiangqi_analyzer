@@ -37,6 +37,7 @@
 - `docs/DELIVERY.md`：本文件
 - `docs/MONITORING.md`：监控脚本、指标定义与统计口径
 - `docs/GIT_SUBMODULE_GUIDE.md`：子模块通用指南
+- `docs/PIKAFISH_ADAPTER.md`：完整走子历史、Pikafish 2027.01.01 规则模式、Ponder、评分差上限与真实输棋棋谱验证
 
 ## 🚀 部署步骤
 
@@ -48,8 +49,8 @@ git submodule update --init --recursive
 pip install -r requirements.txt
 pip install -r requirements-onnxruntime-cpu.txt
 
-# 3. 引擎（官方 release 2026-09-06，exe 与 pikafish.nnue 同目录）
-#    放到 Pikafish/src/ 或在设置页指定路径
+# 3. 引擎（建议官方 2027.01.01 预编译包，exe 与 pikafish.nnue 同目录）
+#    放到 Pikafish/src/ 或在设置页指定路径；旧引擎可继续用，但会忽略规则模式选项
 
 # 4. 启动
 python main.py
@@ -61,7 +62,7 @@ python main.py
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | 350 passed |
+| `python -m pytest` | 368 passed |
 | `python test_system.py` | 8/8 |
 | 单图端到端（真实检测器 + 真实 Pikafish） | FEN/中文记谱/箭头/图像均正常 |
 | GPU 检测 | provider 为 CUDA，0.028s（CPU 0.216s） |
@@ -77,7 +78,7 @@ python main.py
 | Python | 3.11.9 |
 | ONNX Runtime CPU / GPU | 1.31.1 / 1.32.0 |
 | GPU / 驱动 | RTX 5060 Ti 8GB / 617.42 |
-| Pikafish | 2026-09-06 官方 release |
+| Pikafish | 工作区验证 2027.01.01 官方预编译；D: 正式环境本次未替换（仍 dev-20260125） |
 | Chinese_Chess_Recognition | 4bcaf91 |
 
 ## ⚠️ 交付说明与已知问题

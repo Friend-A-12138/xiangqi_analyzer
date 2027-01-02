@@ -150,6 +150,14 @@
                                     默认 4：同一局面出现 4 次（形成 3 个完整循环）才判断；可配置 4–10。
                                 </div>
                             </div>
+                            <div class="mb-3 mt-2">
+                                <label for="variation-max-score-loss" class="form-label">规则变招允许的最大评分下降（centipawn）</label>
+                                <input type="number" class="form-control" id="variation-max-score-loss"
+                                       min="0" max="500" value="{{ config.variation_max_score_loss }}">
+                                <div class="form-text">
+                                    默认 100（1.00 分）。只在不继续将军的候选中选择原最佳或评分下降不超过该值的着法；超过上限则暂停自动点击，不硬换明显次优着。可配置 0–500。
+                                </div>
+                            </div>
                         </div>
                         
                         <div class="mb-3" id="screen-config" style="display: none;">
@@ -182,6 +190,20 @@
                             </label>
                             <input type="range" class="form-range" id="think-time" min="500" max="10000" step="500" 
                                    value="{{ config.think_time }}">
+                        </div>
+                        <div class="form-check mt-2">
+                            <input class="form-check-input" type="checkbox" id="ponder-enabled"
+                                   {% if config.ponder_enabled %}checked{% endif %}>
+                            <label class="form-check-label" for="ponder-enabled">后台思考：等待对手时用预测着法提前搜索（仅自动下棋，默认关闭）</label>
+                            <div class="form-text">
+                                只有当引擎返回对手预测着法、真实走法与预测完全一致、轮次和完整历史也一致时才复用搜索结果；不匹配会取消，预测结果不会点击到实际局面。仍保留点击前复核。会额外占用 CPU；建议先在真实对局评估收益和命中率后再开启。
+                            </div>
+                        </div>
+                        <div class="mb-3 mt-2">
+                            <label for="ponder-max-seconds" class="form-label">后台思考最长时间（秒）</label>
+                            <input type="number" class="form-control" id="ponder-max-seconds"
+                                   min="2" max="60" value="{{ config.ponder_max_seconds }}">
+                            <div class="form-text">默认 10 秒，可配置 2–60。超时自动取消并丢弃，不会无限占用 CPU。</div>
                         </div>
                         <div class="mb-3">
                             <label for="analysis-interval" class="form-label">
@@ -222,6 +244,17 @@
                                            min="1" max="33554432" value="{{ config.uci_options.Hash }}">
                                     <div class="form-text">默认 512</div>
                                 </div>
+                            </div>
+                        </div>
+                        <div class="mb-3">
+                            <label for="repetition-rule" class="form-label">重复局面规则模式（Pikafish 20270101+）</label>
+                            <select class="form-select" id="repetition-rule">
+                                {% for mode in ['AsianRule', 'ChineseRule', 'SkyRule', 'ComputerRule', 'YitianRule', 'AllowChase', 'NoJudgement'] %}
+                                <option value="{{ mode }}" {% if config.repetition_rule == mode %}selected{% endif %}>{{ mode }}</option>
+                                {% endfor %}
+                            </select>
+                            <div class="form-text">
+                                默认 AsianRule。新版 Pikafish 才支持该选项，旧引擎会忽略。ChineseRule 是 Pikafish 的简化中规，不等于完整《象棋竞赛规则 2020》，也不能直接假设等于 JJ 判罚。AllowChase 仅禁止长将、允许长捉，NoJudgement 不做重复裁决；自动下棋不建议选择这两项。
                             </div>
                         </div>
                         <div class="mb-3">
@@ -842,11 +875,15 @@ function saveSettings(event) {
         auto_play: document.getElementById('auto-play').checked,
         variation_enabled: document.getElementById('variation-enabled').checked,
         variation_threshold: parseInt(document.getElementById('variation-threshold').value) || 4,
+        variation_max_score_loss: parseInt(document.getElementById('variation-max-score-loss').value) || 0,
         emulator_control_mode: emulatorControlMode,
         mumu_install_path: document.getElementById('mumu-install-path').value.trim(),
         mumu_instance_index: parseInt(document.getElementById('mumu-instance-index').value) || 0,
         player_side: document.getElementById('player-side').value,
         think_time: parseInt(document.getElementById('think-time').value),
+        ponder_enabled: document.getElementById('ponder-enabled').checked,
+        ponder_max_seconds: parseInt(document.getElementById('ponder-max-seconds').value) || 10,
+        repetition_rule: document.getElementById('repetition-rule').value,
         analysis_interval: parseInt(document.getElementById('analysis-interval').value),
         stability_policy: document.getElementById('stability-policy').value,
         frame_diff_thresholds: thresholds,

@@ -204,6 +204,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 3. 保存后返回首页，点击「开始分析」
 4. 实时预览上会叠加走法箭头；画面无变化时会自动跳过检测（日志：`画面无变化，跳过`）
 5. 如需自动下棋，在设置页「模拟器名称或窗口标题」下方勾选「分析完成后自动点击走法（自动下棋）」并保存。请从轮到我方走子时开始；引擎给出推荐后会先点击起点、再点击目标点。仅在模拟器模式下生效；己方走子生效后会在提交引擎前识别确认局面并跳过重复搜索，等待对手走子后再继续。等待对手时会忽略动画过渡局面；引擎返回后、点击前会再次抓帧识别，若局面已变化则丢弃本次推荐、不点击。检测到标准开局初始局面时会重置上一盘的自动下棋等待状态：我方执红直接开始分析，我方执黑先等待红方第一步。检测到结算/结果页、3D 结算、断线或阻塞弹窗时，暂停引擎提交与自动点击，画面恢复后继续。可另开「规则变招：仅单方长将时自动改走」（默认关闭，阈值默认 4）：仅当我方连续将军形成三个完整循环（同一局面出现 4 次）时，才排除继续将军的候选；普通重复局面以及长捉、长杀等复杂棋例不会自动换步。没有不继续将军的候选时只暂停自动点击，手动分析仍显示最佳着
+   > 自动下棋会向引擎发送完整双方走子历史；新版 Pikafish 还可显式选择重复局面规则模式。规则变招候选默认最多允许相对原最佳下降 100 centipawn，超限则暂停自动点击。Ponder（等待对手时后台思考）默认关闭；细节和限制见 [docs/PIKAFISH_ADAPTER.md](docs/PIKAFISH_ADAPTER.md)
 6. 可选 MuMu IPC 增强：在「模拟器控制方式」选择「MuMu IPC 增强」，停止分析后点击「检测 MuMu IPC」。检测通过才允许保存；成功会显示截图采集耗时相对窗口方式的实测对比。该模式通过 MuMu 外部渲染器 IPC 截图并注入触摸，保留稳定帧检测。默认窗口鼠标方式保持通用；运行时若 MuMu IPC 连接失败会暂停并提示，不会静默改用鼠标
 
 ### 场景4: 通过内网穿透远程访问
@@ -243,7 +244,10 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "auto_play": false,
   "variation_enabled": false,
   "variation_threshold": 4,
+  "variation_max_score_loss": 100,
   "think_time": 2000,
+  "ponder_enabled": false,
+  "ponder_max_seconds": 10,
   "analysis_interval": 3,
   "stability_policy": "legacy",
   "emulator_stable_frame_count": 2,
@@ -261,6 +265,7 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
     "Threads": 14,
     "Hash": 512
   },
+  "repetition_rule": "AsianRule",
   "onnx_providers": ["CUDAExecutionProvider", "CPUExecutionProvider"],
   "stable_frame_count": 3,
   "min_confidence": 0.5,
@@ -283,12 +288,13 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `auto_play` | `false` | 仅模拟器模式：分析完成后自动点击推荐走法的起点和终点。点击后端由 `emulator_control_mode` 决定；己方走子生效后会在提交引擎前跳过确认性重搜，等待对手走下一手再继续；等待期间忽略过渡局面，搜索完成后点击前复核当前棋盘，过期推荐不点击；检测到新局初始局面会重置上一盘等待状态；非模拟器输入不会触发点击 |
 | `variation_enabled` | `false` | 仅自动下棋生效的规则变招开关：仅单方长将明确成立时，改走不继续将军的引擎候选；普通重复、长捉/长杀等复杂棋例不自动判罚；手动分析仍显示引擎最佳着；阻塞弹窗由界面保护优先暂停 |
 | `variation_threshold` | `4` | 长将循环确认：同一局面出现次数（含首次，范围 4–10）。默认 4 表示首局面 + 3 个完整循环；只有最近循环中我方每一步都将军且对方没有反将才触发。没有不继续将军的候选时暂停自动点击，不随机落子 |
-
-规则依据、实现边界和未覆盖的棋例见 [docs/VARIATION_RULES.md](docs/VARIATION_RULES.md)。
+| `variation_max_score_loss` | `100` | 规则变招时相对原最佳允许的最大评分下降（centipawn，100 = 1.00 分，范围 0–500）。超过上限的候选不点击；没有合格候选时暂停自动点击并记录原因。设置为 0 表示只允许不差于原最佳的候选 |
 | `emulator_control_mode` | `window` | 模拟器控制方式：`window`＝窗口截图 + `pyautogui`（默认、通用）；`mumu_ipc`＝MuMu 外部渲染器 IPC 增强（仅 MuMu，需在设置页检测通过并保存）。默认方式要求窗口可见且不被遮挡 |
 | `mumu_install_path` | 空 | MuMu 安装根目录（包含 `shell` 或 `nx_device`）；留空时按运行中的 MuMu 进程、Windows 卸载注册表和常见目录自动探测 |
 | `mumu_instance_index` | `0` | MuMu 多开实例编号（0-99）；只有多开时需要改，主实例通常为 0 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
+| `ponder_enabled` | false | 仅模拟器自动下棋：己方点击后按引擎预测的对手着法后台思考（UCI `go ponder`）；仅当 FEN、走子方、think_time、MultiPV 和完整历史指纹全部匹配时复用，否则取消并用实际局面正常搜索。默认关闭，需评估 CPU 和实际命中率后再开启 |
+| `ponder_max_seconds` | 10 | Ponder 最长时间（秒，范围 2–60）；超时自动取消和丢弃；实际启动下限不低于 think_time + 2 秒 |
 | `analysis_interval` | 3 | 实时分析间隔（秒）；模拟器/屏幕/兼容模式使用，分场景 RTMP 改用 `stream_analysis_interval` |
 | `stability_policy` | `legacy` | 稳定确认策略：`legacy` 所有实时源沿用旧连续帧规则；`scene` 按输入源分场景（模拟器 2 帧、RTMP 短窗逐格融合、屏幕保持 `stable_frame_count`） |
 | `emulator_stable_frame_count` | 2 | `scene` 模式下模拟器连续确认帧数（1–30）；`legacy` 模式忽略此项 |
@@ -303,10 +309,13 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `frame_diff_thresholds` | 见下 | 按输入源场景化的帧差阈值：`{"file": 3.0, "emulator": 5.0, "screen": 8.0, "stream": 12.0}`（模拟器静止画面阈值较低、实拍抖动/视频流阈值高；模拟器默认 5.0 来自实测渲染噪声上限 2.72） |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | 物理核数 / 512 | 引擎启动时下发：`Threads` 默认取 CPU 物理核数，`Hash` 单位 MB |
+| `repetition_rule` | `AsianRule` | 新版 Pikafish 的重复局面规则模式：`AsianRule`、`ChineseRule`、`SkyRule`、`ComputerRule`、`YitianRule`、`AllowChase`、`NoJudgement`。旧引擎会忽略该选项；不要把 `ChineseRule` 当成完整 CXA 2020 或 JJ |
 | `onnx_providers` | CUDA→CPU | ONNX Runtime provider，不可用时自动回退 CPU |
 | `stable_frame_count` | 3 | 连续稳定帧数：`legacy` 模式所有实时源使用；`scene` 模式下屏幕输入使用 |
 | `min_confidence` | 0.5 | 平均置信度低于该值的帧直接拒识；含遮挡（`x`）的帧一律拒识 |
 | `enable_tunnel` / `tunnel_type` / `tunnel_config` | 关闭 / ngrok | 内网穿透配置 |
+
+规则依据、实现边界和未覆盖的棋例见 [docs/VARIATION_RULES.md](docs/VARIATION_RULES.md)；完整走子历史、Pikafish 2027.01.01 规则模式、Ponder 和真实输棋棋谱验证见 [docs/PIKAFISH_ADAPTER.md](docs/PIKAFISH_ADAPTER.md)。
 
 完整示例见 [config/config.example.json](config/config.example.json)。配置文件由 Web 设置页读写，修改后重启或保存设置即生效。
 
@@ -436,6 +445,7 @@ xiangqi_analyzer/
 │   ├── stream_processor.py     # 流/屏幕/模拟器截图
 │   ├── ui_state.py             # 结算/结果页、3D 结算、断线、阻塞弹窗识别
 │   ├── variation.py            # 自动下棋局面历史、单方长将循环判定与规则变招候选过滤
+│   ├── game_history.py         # 自动下棋完整双方走子历史、回放校验与引擎历史指纹
 │   ├── xiangqi_rules.py        # 将/帅被将军判断（规则变招用）
 │   ├── monitoring.py           # 监控脚本与回放共用的计数/比率汇总
 │   └── tunnel_service.py       # 内网穿透
@@ -465,7 +475,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，350 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，368 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -509,7 +519,8 @@ python tests/test_debug.py --interactive
 - **当前 ONNX provider**：实际生效的 provider、配置值、可用列表与 onnxruntime 版本、两个模型会话的 provider；
 - **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
 - **稳定确认**：当前策略（`legacy`/`scene`）、确认模式（连续帧/短窗融合）、实际分析间隔和当前窗口状态（样本数、覆盖时长、逐格支持度、候选连续次数）；连续模式下显示连续帧数，短窗模式下显示 `stream_consensus_*`（样本计入、方向不明/遮挡超限跳过、合法候选、支持度拒绝、确认输出）。同时保留稳定通过率 `gate_passed / gate_checked`、去重跳过、实际提交引擎 `engine_submitted`、等待稳定与三类拒识等计数；短窗模式下三类拒识不再适用；
-- **界面保护与规则变招**：界面保护当前状态/命中来源/累计拦截帧数；规则变招（仅单方长将）开关、同一局面出现次数阈值、局面记录/重复局面、最近判定原因、触发/替代着/实际点击/无替代暂停/悔棋清空历史次数；
+- **界面保护与规则变招**：界面保护当前状态/命中来源/累计拦截帧数；规则变招（仅单方长将）开关、同一局面出现次数阈值、评分差上限、局面记录/重复局面、最近判定原因、触发/替代着/实际点击/无替代暂停/悔棋清空历史次数；
+- **完整对局历史与 Ponder**：`history` 包含基准 FEN、双方 UCI 走法、历史步数、重置/不连续次数和最近原因；引擎结果带 `history.used/plies/fallback`；/api/diagnostics 还提供 Ponder 开关、最大时长和当前是否活动。计数器新增 `game_history_used`、`game_history_move_appended`、`game_history_reset`、`ponder_started`、`ponder_hits`；
 - **RTMP/眼镜界面保护**：`stream` 输入只使用固定/扩展界面模板，不启用通用居中矩形遮罩，避免把眼镜视角里的实物棋盘误判成阻塞弹窗；模拟器/屏幕输入仍保留通用遮罩兜底；
 - 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。
 

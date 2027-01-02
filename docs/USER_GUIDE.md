@@ -39,10 +39,13 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `auto_play` | false | 仅模拟器模式：引擎分析完成后自动点击推荐走法的起点和终点（默认关闭）。点击方式由 `emulator_control_mode` 决定；己方走子生效后会在提交引擎前跳过确认性重搜并等待对手走子；非模拟器输入不会点击 |
 | `variation_enabled` | false | 规则变招开关（仅自动下棋）：只在单方长将明确成立时，改走不继续将军的候选；普通重复局面以及长捉、长杀等复杂棋例不自动换步；手动分析仍显示引擎最佳着 |
 | `variation_threshold` | 4 | 长将循环确认：同一局面出现次数（含首次，4–10）。默认 4 = 首局面 + 3 个完整循环；只有我方循环中每步都将军且对方没有反将才触发；没有非将军候选时暂停自动点击 |
+| `variation_max_score_loss` | 100 | 变招候选相对原最佳着允许的最大评分下降（centipawn，0–500）；超过上限则暂停自动点击并保留原最佳供展示 |
 | `emulator_control_mode` | `window` | 模拟器控制方式：`window`＝窗口截图 + 系统鼠标（默认、通用，需要窗口可见且不被遮挡）；`mumu_ipc`＝MuMu 外部渲染器 IPC 增强（仅 MuMu，需先检测通过） |
 | `mumu_install_path` | 空 | MuMu 安装根目录（包含 `shell` 或 `nx_device`）；留空时自动从运行中的进程、卸载注册表和常见目录探测 |
 | `mumu_instance_index` | `0` | MuMu 多开实例编号（0-99），主实例通常为 0 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
+| `ponder_enabled` | false | 仅模拟器自动下棋：等待对手时按引擎预测着法后台思考；只有 FEN、轮次、think_time、MultiPV 和完整历史全部匹配才复用，否则取消；默认关闭 |
+| `ponder_max_seconds` | 10 | Ponder 最长秒数（2–60）；超时自动取消并丢弃，实际下限不低于 think_time + 2 秒 |
 | `analysis_interval` | 3 | 实时分析间隔（秒）；模拟器/屏幕/兼容模式使用 |
 | `stability_policy` | `legacy` | 稳定确认策略：`legacy` 保持旧行为；`scene` 启用分场景策略（模拟器 2 帧、RTMP 0.1 秒采样 + 短窗逐格融合、屏幕保持连续 3 帧） |
 | `emulator_stable_frame_count` | 2 | `scene` 模式下模拟器连续确认帧数 |
@@ -57,6 +60,7 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `frame_diff_thresholds` | `{"file":3.0,"emulator":5.0,"screen":8.0,"stream":12.0}` | 按输入源场景的帧差阈值：模拟器静止画面默认 5.0（实测渲染噪声上限 2.72），实拍/视频流抖动阈值更高。比较范围为最近检测得到的动态棋盘 ROI |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | `Threads=物理核数, Hash=512` | 引擎启动时下发；`Hash` 单位 MB |
+| `repetition_rule` | `AsianRule` | 新版 Pikafish 的重复/长将长捉规则模式；旧引擎忽略。`ChineseRule` 是简化版，不等于完整 CXA 2020 或 JJ |
 | `onnx_providers` | `["CUDAExecutionProvider","CPUExecutionProvider"]` | 检测模型 provider，不可用时自动回退 CPU |
 | `stable_frame_count` | 3 | 连续稳定帧数：`legacy` 模式所有实时源使用；`scene` 模式下屏幕输入使用 |
 | `min_confidence` | 0.5 | 连续确认模式下平均置信度低于该值的帧拒识；含遮挡 `x` 的帧一律拒识（RTMP 短窗模式使用逐格证据与支持度） |
@@ -96,9 +100,9 @@ python main.py --engine-path Pikafish/src/pikafish.exe \
 
 > 模拟器自动下棋：在设置页「模拟器」配置中勾选「分析完成后自动点击走法（自动下棋）」。开启后引擎每给出一步推荐，会按检测到的棋盘位置先点击起点、再点击目标点；仅模拟器输入生效。默认窗口鼠标方式下，模拟器窗口必须可见且不被其他窗口遮挡。请从轮到我方走子时开始分析；己方走子生效后（检测到点击后的新局面）会在提交引擎前识别并跳过确认性重搜，等待对手走子，再分析并点击下一手。等待对手期间只接受己方确认局面、上一已分析局面或对手恰好走一步后的新局面，动画中间帧不会触发引擎。引擎搜索完成后、实际点击前还会重新抓帧识别并确认棋盘、执子、遮挡和置信度；若期间局面已变化，本次推荐会丢弃且不点击，下一轮按新棋盘重新搜索。检测到结算/结果页、3D 结算、断线或阻塞弹窗（含长将/裁决等提示）时，会暂停引擎提交和自动点击，界面恢复后再继续；识别到的暂停原因会显示在首页提示和诊断页。RTMP/眼镜输入只使用固定/扩展界面模板，不启用通用居中矩形遮罩，避免把实物棋盘误判成阻塞弹窗；模拟器/屏幕仍保留通用遮罩兜底。检测到标准开局初始局面时会重置上一盘的等待状态：我方执红直接开始分析，我方执黑先等待红方第一步。窗口鼠标方式点击期间会临时关闭 `pyautogui` 的默认暂停以降低额外耗时，点击间隔不变。使用 `auto` 执子时请确保 auto 判断准确；初次使用建议先观察一两步确认点击落点。
 >
-> **规则变招（可选，仅单方长将）**：设置页可勾选「规则变招：仅单方长将时自动改走（仅自动下棋）」，默认关闭；确认阈值默认 4（同一局面出现次数，含首次，可配置 4–10）。按《象棋竞赛规则 2020》，重复局面要形成循环并区分禁止着法/允许着法，单方长将才必然需要变着；因此程序只有在我方连续将军形成三个完整循环、循环中我方每步都将军且对方没有反将时，才请求引擎多候选，排除“继续将军且不是必胜将杀”的候选，不按“历史出现过这个 FEN”或“以前走过这步”排除好棋。普通重复局面、长捉/长杀/联合捉子等复杂棋例不会自动判罚，保持引擎最佳着；没有不继续将军的候选时只暂停自动点击，分析继续，不随机落子。手动分析仍显示引擎最佳着。界面保护的阻塞弹窗优先于规则变招；回到上一次决策局面（疑为悔棋）会清空局面历史，新局/停止/重新开始也会清空历史。
+> **规则变招、完整历史与 Ponder**：自动下棋会记录双方完整走子，回放校验后发给 Pikafish（`position ... moves`）；新版引擎按 `repetition_rule` 模式在搜索中处理长将/长捉等循环。应用层的 MultiPV 兜底仍只处理“单方长将三个完整循环”：默认阈值 4（同一局面出现次数，含首次，可配置 4–10），并排除评分相对原最佳下降超过 `variation_max_score_loss`（默认 100cp，可配 0–500）的候选；无合格候选时只暂停自动点击。自动判罚目前不等同完整 CXA 2020，也不应假定 `ChineseRule` 等于 JJ；实际 JJ 长捉棋例与引擎模式对照见 [PIKAFISH_ADAPTER.md](PIKAFISH_ADAPTER.md)。Ponder 默认关闭，只有预测着法、局面、轮次、think_time、MultiPV 和完整历史全部匹配时才复用，否则取消并正常搜索。
 
-规则依据和未覆盖的棋例范围见 [VARIATION_RULES.md](VARIATION_RULES.md)。
+规则依据和未覆盖的应用层棋例范围见 [VARIATION_RULES.md](VARIATION_RULES.md)。
 
 > **MuMu IPC 增强（可选）**：默认仍使用「窗口截图 + 系统鼠标」，通用性最好。Windows 上符合条件时，可在「模拟器控制方式」切换为「MuMu IPC 增强」，然后停止分析并点击「检测 MuMu IPC」。要求：64 位 Windows；正在运行的 MuMu 安装目录包含 `shell/sdk/external_renderer_ipc.dll`（路径留空会自动探测）；多开时填写正确实例编号。检测只读取画面并检查接口，不会点击游戏；检测通过后才允许保存并启用，成功时会显示截图采集相对窗口方式的实测耗时对比。
 >
@@ -175,7 +179,7 @@ python scripts/monitor/monitor.py --duration 0 --interval 2
 
 ```bash
 python test_system.py          # 系统完整性
-python -m pytest               # 350 个单元/接口用例
+python -m pytest               # 368 个单元/接口用例
 python tests/test_pikafish.py <引擎路径>
 python tests/test_debug.py --interactive
 ```

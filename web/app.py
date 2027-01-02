@@ -43,11 +43,14 @@ from src.auto_player import (EmulatorAutoPlayer, board_after_move,
 from src.ui_state import (UiState, UiStateDetector,
                           should_check_generic_overlay)
 from src.variation import VariationTracker, DEFAULT_VARIATION_MULTIPV
+from src.game_history import GameHistoryTracker, replay_history
+from src.xiangqi_rules import opponent_side
 from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
                           check_mumu_ipc)
 from src.stable_gate import StableFrameGate
 from src.config import (check_config, default_config, load_config,
-                        normalize_config, save_config)
+                        normalize_config, save_config,
+                        REPETITION_RULE_OPTIONS)
 from src.config import analysis_interval_for_config
 from src.stream_processor import (RTMPStreamProcessor, EmulatorCapture,
                                   create_screen_capture, parse_region)
@@ -103,6 +106,7 @@ ui_state = 'playing'             # 当前界面状态（playing/result/settlemen
 ui_state_label = '对局中'        # 当前界面状态的中文说明
 ui_state_matched = None          # 命中的模板文件名或 overlay
 variation_tracker = VariationTracker()
+game_history_tracker = GameHistoryTracker()
 variation_pause_reason = ''      # 变招没有替代走法时的自动点击暂停说明
 
 # 内网穿透管理器与实际监听端口（用于 ngrok/frp 转发）
@@ -285,6 +289,15 @@ def _mumu_ipc_validation_needed(data: dict) -> bool:
             or old_path != new_path
             or old_index != new_index)
 
+def _configured_uci_options() -> dict:
+    """合并 Threads/Hash 与新版 Pikafish 的规则模式选项。"""
+    options = dict(analysis_config.get('uci_options') or {})
+    mode = analysis_config.get('repetition_rule') or 'AsianRule'
+    if mode in REPETITION_RULE_OPTIONS:
+        options['Repetition Rule'] = mode
+    return options
+
+
 def get_analyzer():
     """获取分析器实例，未初始化时按当前配置创建
 
@@ -309,7 +322,7 @@ def get_analyzer():
             pose_model_path=analysis_config.get('pose_model_path', ''),
             classifier_model_path=analysis_config.get('classifier_model_path', ''),
             player_side=analysis_config.get('player_side', 'red'),
-            uci_options=analysis_config.get('uci_options'),
+            uci_options=_configured_uci_options(),
             onnx_providers=analysis_config.get('onnx_providers'),
             allow_mock_detector=analysis_config.get('allow_mock_detector', False)
         )
@@ -781,6 +794,8 @@ def _diagnostics_snapshot() -> dict:
         'stability': stability,
         'ui': _ui_state_payload(),
         'variation': _variation_payload(),
+        'history': _game_history_payload(),
+        'ponder': _ponder_payload(),
         'provider': provider,
         'warmup': get_warmup_state(),
         'player_side': analysis_config.get('player_side', 'red'),
@@ -1495,15 +1510,40 @@ def _set_variation_pause_reason(reason: str) -> None:
         pass
 
 
+def _variation_pause_message(variation: dict) -> str:
+    """规则变招无法自动点击时的说明，区分没有候选和候选评分太低。"""
+    if variation.get('reason') == 'no_alternative_within_score_limit':
+        return '规则变招：不继续将军的候选评分下降均超过上限，已暂停自动点击'
+    return '规则变招（长将）没有不继续将军的候选，已暂停自动点击'
+
+
+def _cancel_engine_ponder() -> bool:
+    """停止后台 ponder；停止/新局/结果页/改配置时必须调用，避免占用 CPU。"""
+    if analyzer is None:
+        return False
+    cancel = getattr(analyzer, 'cancel_ponder', None)
+    if not callable(cancel):
+        return False
+    try:
+        return bool(cancel())
+    except Exception as exc:
+        logger.debug(f"取消引擎后台思考失败: {exc}")
+        return False
+
+
 def _reset_variation_state() -> None:
     """新一轮分析/停止/重建时清空变招历史与暂停说明。"""
+    _cancel_engine_ponder()
     variation_tracker.reset()
+    game_history_tracker.reset()
     _set_variation_pause_reason('')
 
 
 def _mark_variation_new_game() -> None:
     """新局初始局面第一次出现时清空上一盘局面历史。"""
     if variation_tracker.mark_initial_arrival():
+        _cancel_engine_ponder()
+        game_history_tracker.reset_to_initial()
         _set_variation_pause_reason('')
         if analysis_config.get('variation_enabled', False):
             logger.info("变招：检测到新局初始局面，已清空局面历史")
@@ -1525,6 +1565,123 @@ def _variation_payload() -> dict:
         'history_resets': counters.get('variation_history_reset', 0),
     })
     return payload
+
+
+def _game_history_payload() -> dict:
+    """供诊断和现场验证读取的完整走子历史。"""
+    return game_history_tracker.snapshot()
+
+
+def _ponder_payload() -> dict:
+    active = False
+    if analyzer is not None:
+        checker = getattr(analyzer, 'has_ponder', None)
+        if callable(checker):
+            try:
+                active = bool(checker())
+            except Exception:
+                active = False
+    return {
+        'enabled': bool(analysis_config.get('ponder_enabled', False)),
+        'max_seconds': analysis_config.get('ponder_max_seconds', 10),
+        'active': active,
+    }
+
+
+def _sync_game_history(fen, side_to_move, board) -> dict:
+    """同步完整走子历史并记录不连续重置（绝不阻止当前局面分析）。"""
+    status = game_history_tracker.sync_position(fen, side_to_move, board)
+    if status.reset:
+        metrics.count('game_history_reset')
+        logger.info(
+            f"对局历史：与当前局面不连续（{status.reason}），"
+            "已重置为当前 FEN 作为新基准")
+    if status.added:
+        metrics.count('game_history_move_appended', len(status.added))
+    return status
+
+
+def _maybe_start_ponder(result: dict, expected_board) -> bool:
+    """己方点击后，用引擎预测的对手着法启动后台思考。
+
+    只有预测着法确实是对方一步、历史和上一手都吻合时才启动。真正复用
+    时还会再次核对 FEN、轮次、历史指纹和 think_time，任何不一致都会被
+    取消并丢弃，预测结果不会点击到实际局面。
+    """
+    if not analysis_config.get('ponder_enabled', False):
+        return False
+    if not (analysis_config.get('auto_play', False)
+            and analysis_config.get('source_type') == 'emulator'):
+        return False
+    if analyzer is None or not isinstance(result, dict) or result.get('mock'):
+        return False
+    if expected_board is None:
+        return False
+    predicted = result.get('ponder_move')
+    if not isinstance(predicted, str) or not re.fullmatch(
+            r'[a-i][0-9][a-i][0-9]', predicted):
+        return False
+    variation = result.get('variation')
+    if (isinstance(variation, dict) and variation.get('triggered')
+            and variation.get('original_best_move')
+            and result.get('best_move') != variation.get('original_best_move')):
+        return False
+    player_side = result.get('player_side')
+    if player_side not in ('red', 'black'):
+        return False
+    predicted_board = board_after_move(expected_board, predicted)
+    if predicted_board is None:
+        return False
+    if not is_opponent_reply(expected_board, predicted_board, player_side):
+        return False
+    predicted_fen = board_to_fen(predicted_board)
+    expected_own_fen = board_to_fen(expected_board)
+
+    base_history = game_history_tracker.engine_history()
+    if (not base_history
+            or base_history.get('current_fen') != expected_own_fen
+            or base_history.get('side_to_move') != (
+                'b' if player_side == 'red' else 'w')):
+        return False
+    base_moves = list(base_history.get('moves') or [])
+    if not base_moves or base_moves[-1] != result.get('best_move'):
+        return False
+    predicted_moves = base_moves + [predicted]
+    replayed = replay_history(
+        base_history.get('base_fen'), base_history.get('base_side'),
+        predicted_moves)
+    if replayed is None:
+        return False
+    replay_fen, replay_side, replay_board = replayed
+    if replay_fen != predicted_fen or replay_side != player_side:
+        return False
+    if board_to_fen(replay_board) != predicted_fen:
+        return False
+    predicted_history = {
+        'base_fen': base_history.get('base_fen'),
+        'base_side': base_history.get('base_side'),
+        'moves': predicted_moves,
+        'current_fen': replay_fen,
+        'side_to_move': 'w' if player_side == 'red' else 'b',
+    }
+    starter = getattr(analyzer, 'start_ponder', None)
+    if not callable(starter):
+        return False
+    try:
+        started = bool(starter(
+            replay_fen, analysis_config.get('think_time', 2000),
+            side_to_move='w' if player_side == 'red' else 'b',
+            move_history=predicted_history,
+            max_seconds=analysis_config.get('ponder_max_seconds', 10)))
+    except Exception as exc:
+        logger.debug(f"启动后台思考失败: {exc}")
+        return False
+    if started:
+        metrics.count('ponder_started')
+        logger.info(
+            f"后台思考：按下预测着法 {predicted} 提前搜索，"
+            "等待真实对手着法匹配")
+    return started
 
 
 def _close_capture_object(obj) -> None:
@@ -1740,8 +1897,8 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
     variation = result.get('variation')
     if (isinstance(variation, dict) and variation.get('triggered')
             and not variation.get('alternative_found')):
-        _set_variation_pause_reason('规则变招（长将）没有不继续将军的候选，已暂停自动点击')
-        logger.info("自动下棋：长将规则变招没有不继续将军的候选，本轮不点击")
+        _set_variation_pause_reason(_variation_pause_message(variation))
+        logger.info("自动下棋：规则变招没有可安全点击的候选，本轮不点击")
         return False
 
     fen = result.get('fen')
@@ -1784,12 +1941,24 @@ def _maybe_auto_play(result: dict, frame_origin) -> bool:
     auto_play_expected_board = [row[:] for row in expected_board]
     auto_play_expected_side = result.get('player_side')
     _set_variation_pause_reason('')
+    history_status = game_history_tracker.record_clicked_move(
+        result.get('fen'), result.get('player_side'),
+        result.get('best_move'), result.get('board'))
+    if history_status.added:
+        metrics.count(
+            'game_history_move_appended', len(history_status.added))
+    elif history_status.reason not in ('duplicate_click', ''):
+        logger.warning(
+            f"对局历史：未能记录己方点击走法（{history_status.reason}）")
+    if history_status.reset:
+        metrics.count('game_history_reset')
     if analysis_config.get('variation_enabled', False):
         variation_tracker.record_move(
             result.get('fen'), result.get('player_side'),
             result.get('best_move'), result.get('board'))
         if isinstance(variation, dict) and variation.get('triggered'):
             metrics.count('variation_clicked')
+    _maybe_start_ponder(result, expected_board)
     logger.info(
         f"自动下棋：已点击 {result.get('best_move')}，等待对手走子")
     return True
@@ -1962,6 +2131,7 @@ def analysis_loop():
                     # 结算/阻塞界面不能送引擎或自动点击；清空跟踪/箭头，
                     # 等画面恢复对局后再重新累计稳定帧。
                     metrics.count('ui_guard_blocked')
+                    _cancel_engine_ponder()
                     frame_gate.reset()
                     last_board_roi = None
                     last_analyzed_signature = None
@@ -2088,6 +2258,14 @@ def analysis_loop():
                                 last_analyzed_fen = decision.fen
                                 last_analyzed_side = decision.side
                                 latest_arrow = None
+                                if (analysis_config.get('auto_play', False)
+                                        and analysis_config.get('source_type')
+                                        == 'emulator'):
+                                    history_side = opponent_side(decision.side)
+                                    if history_side is not None:
+                                        _sync_game_history(
+                                            decision.fen, history_side,
+                                            prepared.get('board'))
                                 logger.info(
                                     "自动下棋：己方走子已生效，跳过引擎搜索，等待对手走子")
                             elif action == 'auto_transient':
@@ -2102,12 +2280,37 @@ def analysis_loop():
                                 last_board_roi, last_analyzed_signature = (
                                     board_tracking_from_prepared(frame, prepared))
 
+                                history_kwargs = {}
+                                if (analysis_config.get('auto_play', False)
+                                        and analysis_config.get('source_type')
+                                        == 'emulator'):
+                                    _sync_game_history(
+                                        decision.fen, decision.side,
+                                        prepared.get('board'))
+                                    history_snapshot = (
+                                        game_history_tracker.engine_history(
+                                            decision.fen, decision.side))
+                                    if history_snapshot:
+                                        history_kwargs['move_history'] = (
+                                            history_snapshot)
+                                        metrics.count('game_history_used')
+                                        logger.info(
+                                            "对局历史：引擎将携带 "
+                                            f"{len(history_snapshot['moves'])} 步"
+                                            "完整走子历史")
+
                                 def _progress(info, _run_id=run_id):
                                     # 搜索中途被停止/重启/改配置：不再推送过期进度
                                     if _run_id == analysis_run_id and running:
                                         _emit_engine_progress(info)
 
                                 variation_kwargs = {}
+                                variation_kwargs.update(history_kwargs)
+                                if (analysis_config.get('ponder_enabled', False)
+                                        and analysis_config.get('auto_play', False)
+                                        and analysis_config.get('source_type')
+                                        == 'emulator'):
+                                    variation_kwargs['allow_ponder_claim'] = True
                                 if (analysis_config.get('variation_enabled', False)
                                         and analysis_config.get('auto_play', False)
                                         and analysis_config.get('source_type') == 'emulator'):
@@ -2128,10 +2331,14 @@ def analysis_loop():
                                             f"检测到己方单方长将循环"
                                             f"（周期 {variation_plan.cycle_length} 步），"
                                             "请求不继续将军的候选")
-                                        variation_kwargs = {
+                                        variation_kwargs.update({
                                             'multipv': DEFAULT_VARIATION_MULTIPV,
                                             'rule_variation': 'long_check',
-                                        }
+                                            'max_score_loss_cp': (
+                                                analysis_config.get(
+                                                    'variation_max_score_loss',
+                                                    100)),
+                                        })
                                     elif (variation_plan.new_arrival
                                           and variation_plan.reason
                                           == 'not_long_check'):
@@ -2147,6 +2354,8 @@ def analysis_loop():
                                 if result and run_id == analysis_run_id and running:
                                     inner = result.get('timings') or {}
                                     timings['engine'] = float(inner.get('engine', 0.0))
+                                    if result.get('ponder_hit'):
+                                        metrics.count('ponder_hits')
 
                                     variation_result = (
                                         result.get('variation')
@@ -2159,7 +2368,8 @@ def analysis_loop():
                                         else:
                                             metrics.count('variation_no_alternative')
                                             _set_variation_pause_reason(
-                                                '规则变招（长将）没有不继续将军的候选，已暂停自动点击')
+                                                _variation_pause_message(
+                                                    variation_result))
 
                                     auto_result_stale = False
                                     if _auto_result_needs_fresh_check(result):

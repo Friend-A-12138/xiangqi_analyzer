@@ -172,7 +172,8 @@ def test_get_analyzer_passes_uci_options(tmp_path, monkeypatch):
     analyzer, error = webapp.get_analyzer()
     assert error is None
     assert isinstance(analyzer, DummyAnalyzer)
-    assert captured['uci_options'] == {'Threads': 3, 'Hash': 128}
+    assert captured['uci_options'] == {
+        'Threads': 3, 'Hash': 128, 'Repetition Rule': 'AsianRule'}
     assert captured['onnx_providers'] == ['CPUExecutionProvider']
     webapp.analyzer = None
 

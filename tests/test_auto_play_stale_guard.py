@@ -186,7 +186,7 @@ def test_analysis_loop_discards_stale_result_instead_of_clicking(
             return _prepared(board)
 
         def finish_analysis(self, prepared, think_time=2000,
-                            progress_callback=None):
+                            progress_callback=None, **kwargs):
             self.search_calls += 1
             result = dict(prepared)
             result.update({
@@ -413,7 +413,7 @@ def test_analysis_loop_recovers_from_stale_state_on_new_game(
             return _prepared(board, side='black')
 
         def finish_analysis(self, prepared, think_time=2000,
-                            progress_callback=None):
+                            progress_callback=None, **kwargs):
             self.search_calls += 1
             result = dict(prepared)
             result.update({

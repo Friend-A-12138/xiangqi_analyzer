@@ -25,7 +25,9 @@ from .metrics import metrics
 from .side_inference import (AUTO_WINDOW, SideStabilizer,
                              infer_user_side_from_geometry)
 from .xiangqi_notation import move_to_chinese, square_to_rowcol
-from .variation import filter_long_check_candidates
+from .variation import (DEFAULT_VARIATION_MAX_SCORE_LOSS_CP,
+                        filter_long_check_candidates)
+from .game_history import replay_history
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -33,6 +35,47 @@ logger = logging.getLogger(__name__)
 
 project_root = Path(__file__).parent.parent
 core_package_path = project_root / "Chinese_Chess_Recognition"
+
+_UCI_MOVE_RE = re.compile(r'^[a-i][0-9][a-i][0-9]$')
+
+
+def build_position_command(fen: str, engine_turn: str,
+                           move_history: Optional[dict] = None):
+    """构造 Pikafish 的 UCI position 命令并验证完整历史。
+
+    Returns:
+        tuple: (命令字符串, 是否使用历史, 历史步数, 回退原因或 None)
+    """
+    plain = (f"position fen {fen} {engine_turn} - - 0 1", False, 0, None)
+    if not isinstance(move_history, dict):
+        return plain
+    base_fen = move_history.get('base_fen')
+    base_side = move_history.get('base_side')
+    moves = move_history.get('moves')
+    if (not isinstance(base_fen, str) or not base_fen.strip()
+            or not isinstance(base_side, str)
+            or not isinstance(moves, (list, tuple)) or not moves
+            or not all(isinstance(move, str) and _UCI_MOVE_RE.match(move)
+                       for move in moves)):
+        return plain[0], False, 0, 'invalid_history_format'
+    replayed = replay_history(base_fen, base_side, moves)
+    if replayed is None:
+        return plain[0], False, 0, 'history_replay_failed'
+    replayed_fen, replayed_side, _ = replayed
+    replayed_turn = {'red': 'w', 'black': 'b'}.get(replayed_side)
+    if replayed_turn != engine_turn:
+        return plain[0], False, 0, 'history_side_mismatch'
+    if replayed_fen != fen:
+        return plain[0], False, 0, 'history_position_mismatch'
+    side_token = {'w': 'w', 'b': 'b', 'red': 'w', 'black': 'b'}.get(
+        base_side.strip().lower())
+    if side_token is None:
+        return plain[0], False, 0, 'history_base_side_invalid'
+    command = (
+        f"position fen {base_fen.strip().split()[0]} {side_token} - - 0 1 "
+        f"moves {' '.join(moves)}"
+    )
+    return command, True, len(moves), None
 
 # 将 Chinese_Chess_Recognition 添加到 sys.path，使其内部的绝对导入能工作
 if str(core_package_path) not in sys.path:
@@ -116,11 +159,44 @@ except Exception as e:
     logger.exception("详细堆栈信息:")
 
 
+def _history_fingerprint(move_history) -> Optional[tuple]:
+    """历史比较用的稳定指纹；与 UCI 命令使用同一组关键字段。"""
+    if not isinstance(move_history, dict):
+        return None
+    moves = move_history.get('moves')
+    if not isinstance(moves, (list, tuple)):
+        return None
+    return (
+        move_history.get('base_fen'),
+        move_history.get('base_side'),
+        tuple(moves),
+    )
+
+
+class _PonderSession:
+    """一次后台 ponder；worker 在独立线程中持有引擎请求锁。"""
+
+    def __init__(self, key, fen, think_time, side, move_history, max_seconds):
+        self.key = key
+        self.fen = fen
+        self.think_time = int(think_time)
+        self.side = side
+        self.move_history = move_history
+        self.max_seconds = float(max_seconds)
+        self.started = threading.Event()
+        self.done = threading.Event()
+        self.cancel_requested = False
+        self.expired = False
+        self.result = None
+        self.thread = None
+        self.timer = None
+
+
 class PikafishEngine:
     """Pikafish引擎封装类，支持UCI协议交互"""
 
     def __init__(self, engine_path: str, timeout: int = 10,
-                 uci_options: Optional[Dict[str, int]] = None):
+                 uci_options: Optional[Dict[str, object]] = None):
         """
         初始化引擎
 
@@ -138,6 +214,9 @@ class PikafishEngine:
         # 同一引擎进程的 UCI 交互必须串行：实时搜索、上传搜索和 quit
         # 不能交叉写 position/go 或争抢同一份 stdout。
         self._request_lock = threading.RLock()
+        self._stdin_lock = threading.Lock()
+        self._ponder_mutex = threading.RLock()
+        self._ponder_session = None
         self.process = None
         self._output_queue = None
         self._reader_thread = None
@@ -280,12 +359,27 @@ class PikafishEngine:
         self._ensure_engine_alive()
 
         if self.process and self.process.poll() is None:
-            self.process.stdin.write(command + "\n")
-            self.process.stdin.flush()
+            with self._stdin_lock:
+                self.process.stdin.write(command + "\n")
+                self.process.stdin.flush()
         else:
             # 引擎已死，标记崩溃
             self.crash_count += 1
             raise RuntimeError("引擎进程已终止")
+
+    def _send_uci_control(self, command: str) -> bool:
+        """搜索线程在读取输出时，从其他线程发送 stop/ponderhit 等控制命令。"""
+        process = self.process
+        if process is None or process.poll() is not None:
+            return False
+        try:
+            with self._stdin_lock:
+                process.stdin.write(command + "\n")
+                process.stdin.flush()
+            return True
+        except Exception as exc:
+            logger.debug(f"发送 UCI 控制命令失败 {command!r}: {exc}")
+            return False
 
     def _wait_for_response(self, target: str = None, max_time: float = None) -> List[str]:
         """
@@ -330,7 +424,8 @@ class PikafishEngine:
 
     def get_best_move(self, fen: str, think_time: int = 8000, depth: int = None,
                       side_to_move: str = None, progress_callback=None,
-                      multipv: int = 1) -> dict:
+                      multipv: int = 1, move_history: Optional[dict] = None,
+                      allow_ponder_claim: bool = False) -> dict:
         """
         获取最佳走法，增加健壮性处理
 
@@ -346,19 +441,38 @@ class PikafishEngine:
             progress_callback: 可选回调，引擎搜索中每收到有效的 info
                 （depth/score/pv）就调用一次，参数为解析后的字典
             multipv: 需要引擎返回的候选数量（默认 1，仅自动下棋变招时 >1）
+            move_history: 可选的完整对局历史（base_fen/base_side/moves），
+                经回放校验确实等于当前棋盘后才发送给引擎。
+            allow_ponder_claim: 若当前后台 ponder 与本次请求完全匹配，则发送
+                ponderhit 并复用该搜索；不匹配或未开启时取消 ponder 后正常搜索。
 
         Returns:
             dict: 包含best_move, score, pv等信息
         """
+        if allow_ponder_claim:
+            claimed = self._claim_ponder(
+                fen, think_time=think_time, depth=depth,
+                side_to_move=side_to_move, multipv=multipv,
+                move_history=move_history)
+            if claimed is not None:
+                return claimed
+        else:
+            self.cancel_ponder()
+
         with self._request_lock:
             return self._get_best_move_locked(
                 fen, think_time=think_time, depth=depth,
                 side_to_move=side_to_move,
-                progress_callback=progress_callback, multipv=multipv)
+                progress_callback=progress_callback, multipv=multipv,
+                move_history=move_history)
 
     def _get_best_move_locked(self, fen: str, think_time: int = 8000,
                               depth: int = None, side_to_move: str = None,
-                              progress_callback=None, multipv: int = 1) -> dict:
+                              progress_callback=None, multipv: int = 1,
+                              move_history: Optional[dict] = None,
+                              ponder: bool = False,
+                              on_search_started=None,
+                              wait_time_override: Optional[float] = None) -> dict:
         search_started = False
         try:
             try:
@@ -375,6 +489,11 @@ class PikafishEngine:
                     depth = 12  # 限制搜索深度
                 think_time = min(think_time, 10000)  # 限制最大思考时间
 
+            if ponder:
+                # Ponder 选项由引擎用来进入后台思考模式；正常搜索不会发送
+                # go ponder，因此不会因为此选项自动改变正常搜索行为。
+                self._send_command("setoption name Ponder value true")
+
             # 清除之前的搜索状态
             if getattr(self, '_active_multipv', 1) != multi:
                 self._send_command(f"setoption name MultiPV value {multi}")
@@ -386,20 +505,35 @@ class PikafishEngine:
                 else self._infer_side_to_move(fen)
             logger.info(f"引擎按{'红' if engine_turn == 'w' else '黑'}方走子分析")
 
-            full_fen = f"{fen} {engine_turn} - - 0 1"
-            self._send_command(f"position fen {full_fen}")
+            position_command, history_used, history_plies, history_fallback = (
+                build_position_command(fen, engine_turn, move_history))
+            if move_history is not None and not history_used:
+                logger.warning(
+                    f"引擎完整历史未通过校验，回退到当前 FEN: "
+                    f"{history_fallback}")
+            self._send_command(position_command)
 
             # 开始搜索
-            if depth:
+            if ponder:
+                go_command = f"go ponder movetime {think_time}"
+            elif depth:
                 go_command = f"go depth {depth}"
             else:
                 go_command = f"go movetime {think_time}"
 
             self._send_command(go_command)
             search_started = True
+            if on_search_started is not None:
+                try:
+                    on_search_started()
+                except Exception as cb_error:
+                    logger.debug(f"on_search_started 回调异常: {cb_error}")
 
             # 接收输出，增加超时缓冲；边读边解析 UCI info 做渐进输出
-            wait_time = (max(0, think_time) / 1000) + self.timeout
+            wait_time = (
+                float(wait_time_override)
+                if wait_time_override is not None
+                else (max(0, think_time) / 1000) + self.timeout)
             responses = []
             pv_line = []
             candidate_info: Dict[int, dict] = {}
@@ -454,6 +588,7 @@ class PikafishEngine:
             # 解析最佳走法
             best_move = None
             score = None
+            ponder_move = None
 
             for line in responses:
                 if line.startswith("info") and "score" in line:
@@ -471,6 +606,12 @@ class PikafishEngine:
                         best_move = parts[1]
                         if best_move in ["(none)", "NULL"]:
                             best_move = None
+                        if "ponder" in parts:
+                            index = parts.index("ponder")
+                            if index + 1 < len(parts):
+                                predicted = parts[index + 1]
+                                if _UCI_MOVE_RE.match(predicted):
+                                    ponder_move = predicted
 
             candidates = []
             if multi > 1:
@@ -516,10 +657,14 @@ class PikafishEngine:
             return {
                 "best_move": best_move,
                 "score": score,
+                "ponder_move": ponder_move,
                 "pv": pv_line,
                 "candidates": candidates,
                 "multipv": multi,
                 "fen": fen,
+                "history_used": history_used,
+                "history_plies": history_plies,
+                "history_fallback": history_fallback,
                 "responses": responses
             }
 
@@ -563,6 +708,190 @@ class PikafishEngine:
                 "error": str(e)
             }
 
+    def start_ponder(self, fen: str, think_time: int, *,
+                     side_to_move: str, move_history: Optional[dict] = None,
+                     max_seconds: float = 10.0) -> bool:
+        """在等待对手时启动 UCI 后台思考。
+
+        预测局面、轮次和完整历史都会写入 session key；只有之后真正出现的
+        请求与全部字段一致，才会发送 ponderhit 并使用该结果。不匹配的
+        请求会先取消 ponder，绝不把预测局面的推荐应用到实际局面上。
+        """
+        if not isinstance(fen, str) or not fen.strip():
+            return False
+        try:
+            think_time = int(think_time)
+        except (TypeError, ValueError):
+            return False
+        if think_time <= 0:
+            return False
+        engine_turn = (
+            side_to_move if side_to_move in ('w', 'b')
+            else self._infer_side_to_move(fen))
+        _, used, _, _ = build_position_command(
+            fen, engine_turn, move_history)
+        if move_history is not None and not used:
+            return False
+
+        # 只有引擎当前空闲时才启动；不要抢正在搜索/上传的引擎。
+        if not self._request_lock.acquire(blocking=False):
+            return False
+        self._request_lock.release()
+
+        self.cancel_ponder()
+        try:
+            max_seconds = max(
+                float(max_seconds), think_time / 1000.0 + 2.0)
+        except (TypeError, ValueError):
+            max_seconds = think_time / 1000.0 + 10.0
+        key = (
+            fen.strip().split()[0],
+            engine_turn,
+            think_time,
+            1,
+            _history_fingerprint(move_history),
+        )
+        session = _PonderSession(
+            key, fen.strip().split()[0], think_time, engine_turn,
+            move_history, max_seconds)
+        with self._ponder_mutex:
+            self._ponder_session = session
+        thread = threading.Thread(
+            target=self._ponder_worker, args=(session,),
+            name='pikafish-ponder', daemon=True)
+        session.thread = thread
+        thread.start()
+        timer = threading.Timer(
+            max_seconds, self._expire_ponder, args=(session,))
+        timer.daemon = True
+        session.timer = timer
+        timer.start()
+        logger.info(
+            f"引擎开始后台思考（预测局面，{think_time}ms，"
+            f"最多 {max_seconds:.1f}s）")
+        return True
+
+    def _ponder_worker(self, session: _PonderSession) -> None:
+        try:
+            with self._request_lock:
+                if session.cancel_requested or session.expired:
+                    session.result = {
+                        'best_move': None, 'error': 'ponder_cancelled',
+                        'ponder_search': True, 'fen': session.fen,
+                    }
+                    return
+                session.result = self._get_best_move_locked(
+                    session.fen, think_time=session.think_time,
+                    side_to_move=session.side,
+                    move_history=session.move_history,
+                    ponder=True,
+                    on_search_started=session.started.set,
+                    wait_time_override=session.max_seconds + self.timeout + 2.0)
+                session.result['ponder_search'] = True
+        except Exception as exc:
+            session.result = {
+                'best_move': None, 'error': str(exc),
+                'ponder_search': True, 'fen': session.fen,
+            }
+            logger.warning(f"后台思考异常: {exc}")
+        finally:
+            if session.timer is not None:
+                session.timer.cancel()
+            session.done.set()
+
+    def _expire_ponder(self, session: _PonderSession) -> None:
+        with self._ponder_mutex:
+            if self._ponder_session is not session or session.done.is_set():
+                return
+            session.expired = True
+        # worker 可能刚拿到锁、正在写 go ponder；稍等它开始后再 stop。
+        session.started.wait(1.0)
+        if session.started.is_set() and not session.done.is_set():
+            self._send_uci_control('stop')
+            logger.info("后台思考达到上限，已取消并等待下一次正式搜索")
+
+    def has_ponder(self) -> bool:
+        with self._ponder_mutex:
+            session = self._ponder_session
+            return bool(session is not None and not session.done.is_set())
+
+    def cancel_ponder(self, wait: bool = True) -> bool:
+        """取消后台思考；默认等待 worker 结束，避免迟到 bestmove 混入下一次搜索。"""
+        with self._ponder_mutex:
+            session = self._ponder_session
+        if session is None:
+            return False
+        session.cancel_requested = True
+        if session.timer is not None:
+            session.timer.cancel()
+        # 给刚启动的 worker 一个短暂窗口确认 go ponder 已发送；若它还在
+        # 等另一个请求的锁，稍后拿到锁时会看到取消标记并直接退出。
+        if not session.started.is_set():
+            session.started.wait(1.0)
+        if session.started.is_set() and not session.done.is_set():
+            self._send_uci_control('stop')
+        if wait and not session.done.wait(max(1.0, self.timeout + 2.0)):
+            logger.warning("等待后台思考取消超时，丢弃引擎进程以清理迟到的输出")
+            self._discard_engine()
+            session.done.wait(2.0)
+        with self._ponder_mutex:
+            if self._ponder_session is session:
+                self._ponder_session = None
+        return True
+
+    def _claim_ponder(self, fen: str, think_time: int = 8000,
+                      depth: Optional[int] = None,
+                      side_to_move: Optional[str] = None,
+                      multipv: int = 1,
+                      move_history: Optional[dict] = None):
+        """匹配并认领后台 ponder；不匹配时取消并返回 None。"""
+        with self._ponder_mutex:
+            session = self._ponder_session
+        if session is None:
+            return None
+        engine_turn = (
+            side_to_move if side_to_move in ('w', 'b')
+            else self._infer_side_to_move(fen))
+        key = (
+            fen.strip().split()[0],
+            engine_turn,
+            int(think_time),
+            max(1, min(10, int(multipv or 1))),
+            _history_fingerprint(move_history),
+        )
+        if depth is not None or key != session.key:
+            self.cancel_ponder()
+            return None
+        if not session.started.wait(max(1.0, self.timeout)):
+            logger.warning("后台思考尚未真正开始，放弃复用并清理")
+            self.cancel_ponder()
+            return None
+        if session.expired or session.cancel_requested:
+            self.cancel_ponder()
+            return None
+        if not session.done.is_set():
+            if not self._send_uci_control('ponderhit'):
+                logger.warning("发送 ponderhit 失败，放弃后台结果")
+                self.cancel_ponder()
+                return None
+        if not session.done.wait(
+                max(1.0, think_time / 1000.0) + self.timeout + 3.0):
+            logger.warning("等待 ponderhit 结果超时，转为正式搜索")
+            self.cancel_ponder()
+            return None
+        with self._ponder_mutex:
+            if self._ponder_session is session:
+                self._ponder_session = None
+        if session.timer is not None:
+            session.timer.cancel()
+        result = session.result
+        if (session.expired or session.cancel_requested or not result
+                or result.get('error')):
+            return None
+        result = dict(result)
+        result['ponder_hit'] = True
+        return result
+
     def _infer_side_to_move(self, fen: str) -> str:
         """在调用方未指定走子方时，按红帅位置推断
 
@@ -580,6 +909,7 @@ class PikafishEngine:
 
     def quit(self):
         """安全关闭引擎（等待进行中的 UCI 请求结束）"""
+        self.cancel_ponder()
         with self._request_lock:
             if self.process and self.process.poll() is None:
                 try:
@@ -874,7 +1204,7 @@ class XiangqiAnalyzer:
     
     def __init__(self, engine_path: str, pose_model_path: str, classifier_model_path: str, 
                  detector_inverted: bool = None, player_side: str = None,
-                 uci_options: Optional[Dict[str, int]] = None,
+                 uci_options: Optional[Dict[str, object]] = None,
                  onnx_providers: Optional[list] = None,
                  allow_mock_detector: bool = False):
         """
@@ -1031,9 +1361,46 @@ class XiangqiAnalyzer:
             logger.error(f"分析失败: {e}")
             return None
 
+    def start_ponder(self, fen: str, think_time: int, *,
+                     side_to_move: str, move_history: Optional[dict] = None,
+                     max_seconds: float = 10.0) -> bool:
+        """按预测的下一局面启动后台思考（需引擎支持 UCI ponder）。"""
+        self._ensure_engine_started()
+        starter = getattr(self.engine, 'start_ponder', None)
+        if not callable(starter):
+            return False
+        try:
+            return bool(starter(
+                fen, think_time, side_to_move=side_to_move,
+                move_history=move_history, max_seconds=max_seconds))
+        except Exception as exc:
+            logger.debug(f"启动后台思考失败: {exc}")
+            return False
+
+    def cancel_ponder(self) -> bool:
+        engine = getattr(self, 'engine', None)
+        cancel = getattr(engine, 'cancel_ponder', None)
+        if not callable(cancel):
+            return False
+        try:
+            return bool(cancel())
+        except Exception as exc:
+            logger.debug(f"取消后台思考失败: {exc}")
+            return False
+
+    def has_ponder(self) -> bool:
+        engine = getattr(self, 'engine', None)
+        checker = getattr(engine, 'has_ponder', None)
+        try:
+            return bool(checker()) if callable(checker) else False
+        except Exception:
+            return False
+
     def finish_analysis(self, prepared: Dict, think_time: int = 2000,
                          progress_callback=None, multipv: int = 1,
-                         rule_variation=None) -> Optional[Dict]:
+                         rule_variation=None, move_history=None,
+                         max_score_loss_cp=DEFAULT_VARIATION_MAX_SCORE_LOSS_CP,
+                         allow_ponder_claim: bool = False) -> Optional[Dict]:
         """在已检测结果上提交引擎并组装最终结果
 
         Args:
@@ -1043,6 +1410,11 @@ class XiangqiAnalyzer:
             multipv: 自动下棋变招时请求的候选数量；手动分析保持默认 1
             rule_variation: 规则变招类型；当前只支持 'long_check'
                 （我方单方长将，需要改走不继续将军的候选）
+            move_history: 可选的完整对局历史；回放确认为当前局面后传给引擎，
+                用于重复局面/长将/长捉判断。
+            max_score_loss_cp: 规则变招时，相对原最佳着允许的最大评分下降
+                （centipawn，100 = 1.00 分）；超过则暂停自动点击。
+            allow_ponder_claim: 允许认领与当前局面/历史完全匹配的后台 ponder。
 
         Returns:
             分析结果字典
@@ -1079,6 +1451,10 @@ class XiangqiAnalyzer:
                 requested_candidates = 1
             if requested_candidates > 1:
                 engine_kwargs['multipv'] = requested_candidates
+            if move_history is not None:
+                engine_kwargs['move_history'] = move_history
+            if allow_ponder_claim:
+                engine_kwargs['allow_ponder_claim'] = True
             analysis = self.engine.get_best_move(fen, **engine_kwargs)
             engine_elapsed = time.perf_counter() - t_engine
             metrics.record('engine', engine_elapsed)
@@ -1091,6 +1467,7 @@ class XiangqiAnalyzer:
             best_move = analysis['best_move']
             original_best = best_move
             selected_score = analysis.get('score')
+            ponder_move = analysis.get('ponder_move')
             variation_info = None
             variation_requested = rule_variation == 'long_check'
             if variation_requested:
@@ -1101,32 +1478,64 @@ class XiangqiAnalyzer:
                         'score': analysis.get('score'),
                         'pv': list(analysis.get('pv') or []),
                     }]
+                original_score = analysis.get('score')
+                if original_score is None:
+                    original_score = next((
+                        item.get('score') for item in candidates
+                        if item.get('move') == original_best), None)
                 allowed, rejected = filter_long_check_candidates(
-                    candidates, board, prepared.get('player_side'))
+                    candidates, board, prepared.get('player_side'),
+                    max_score_loss_cp=max_score_loss_cp,
+                    original_best_move=original_best,
+                    original_score=original_score)
+                chosen = next((
+                    item for item in allowed
+                    if item.get('move') == original_best), None)
+                if chosen is None and allowed:
+                    chosen = allowed[0]
                 variation_info = {
                     'triggered': True,
                     'rule': 'long_check',
                     'alternative_found': bool(allowed),
                     'original_best_move': original_best,
-                    'selected_move': allowed[0]['move'] if allowed else None,
+                    'original_score': original_score,
+                    'selected_move': chosen['move'] if chosen else None,
+                    'selected_score': chosen.get('score') if chosen else None,
+                    'selected_score_loss_cp': (
+                        chosen.get('score_loss_cp') if chosen else None),
+                    'max_score_loss_cp': max_score_loss_cp,
                     'candidate_count': len(candidates),
                     'rejected_candidates': [
-                        {key: item.get(key) for key in ('move', 'reason')}
+                        {key: item.get(key) for key in (
+                            'move', 'reason', 'score', 'score_loss_cp')}
                         for item in rejected
                     ],
                 }
                 if allowed:
-                    best_move = allowed[0]['move']
-                    if allowed[0].get('score') is not None:
-                        selected_score = allowed[0]['score']
+                    best_move = chosen['move']
+                    if chosen.get('score') is not None:
+                        selected_score = chosen['score']
                     logger.info(
                         f"🔁 规则变招：改走不继续将军的候选 {best_move}"
-                        f"（原最佳 {original_best}）")
+                        f"（原最佳 {original_best}，评分下降 "
+                        f"{chosen.get('score_loss_cp', 0)}cp，"
+                        f"上限 {max_score_loss_cp}cp）")
                 else:
                     best_move = original_best
-                    variation_info['reason'] = 'no_alternative'
+                    quality_rejected = any(
+                        item.get('reason') in (
+                            'score_limit_exceeded', 'missing_score',
+                            'missing_original_score')
+                        for item in rejected)
+                    variation_info['reason'] = (
+                        'no_alternative_within_score_limit'
+                        if quality_rejected else 'no_alternative')
                     logger.warning(
-                        "规则变招：没有不继续将军的候选，本轮暂停自动点击")
+                        "规则变招：没有满足条件的替代候选"
+                        f"（{variation_info['reason']}），本轮暂停自动点击")
+            if best_move != original_best:
+                # bestmove 行的 ponder 是对原最佳着之后的预测；变招后失效。
+                ponder_move = None
             notation = None
             if best_move:
                 side = request_side or {'w': 'red', 'b': 'black'}.get(engine_side)
@@ -1151,10 +1560,18 @@ class XiangqiAnalyzer:
                 'move_note': notation,
                 'arrow': arrow,
                 'score': selected_score,
+                'ponder_move': ponder_move,
+                'ponder_hit': bool(analysis.get('ponder_hit')),
                 'timings': timings,
             })
             if variation_info is not None:
                 final_result['variation'] = variation_info
+            if move_history is not None:
+                final_result['history'] = {
+                    'used': bool(analysis.get('history_used')),
+                    'plies': int(analysis.get('history_plies') or 0),
+                    'fallback': analysis.get('history_fallback'),
+                }
 
             logger.info(f"✅ 分析完成 - 最佳走法: {final_result['best_move']}")
             return final_result
