@@ -32,7 +32,9 @@ from src.metrics import metrics
 from src.config import frame_diff_threshold_for
 from src.image_io import ImageDecodeError, decode_image_bytes
 from src.realtime_pipeline import (board_tracking_from_prepared,
-                                   check_frame_change, evaluate_prepared)
+                                   check_frame_change, consensus_prepared,
+                                   evaluate_prepared,
+                                   evaluate_stream_consensus)
 from src.log_redaction import install_log_redaction, mask_sensitive
 from src.voice_output import build_voice_text
 from src.auto_player import (EmulatorAutoPlayer, board_after_move,
@@ -46,9 +48,13 @@ from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
 from src.stable_gate import StableFrameGate
 from src.config import (check_config, default_config, load_config,
                         normalize_config, save_config)
+from src.config import analysis_interval_for_config
 from src.stream_processor import (RTMPStreamProcessor, EmulatorCapture,
                                   create_screen_capture, parse_region)
 from src.tunnel_service import create_frp_tunnel, create_ngrok_tunnel
+from src.stability import (build_stability_gate, gate_mode,
+                           scene_stability_enabled,
+                           uses_temporal_consensus)
 
 # 配置日志
 logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
@@ -86,8 +92,8 @@ last_board_roi = None            # 最近一次检测得到的棋盘 ROI（原�
 last_analyzed_fen = None         # 最近一次成功 finish_analysis 的 FEN（与 side 一起去重）
 last_analyzed_side = None        # 该次成功结果的 player_side（红/黑/auto 解析后的实际值）
 _analyzer_rebuild_error = None   # 运行中重建分析器失败的信息（用于去重日志）
-frame_gate = StableFrameGate(3)  # 稳定帧闸门：FEN 连续 N 帧一致才提交引擎
 analysis_config = default_config()
+frame_gate = build_stability_gate(analysis_config)  # 稳定确认：按策略选择连续帧/短窗融合
 auto_player = EmulatorAutoPlayer()
 auto_play_expected_fen = None   # 自动下棋点击后预期到达的局面（识别己方走子是否生效）
 auto_play_expected_board = None  # 上述预期局面的棋盘数组（校验对手单步回应）
@@ -719,8 +725,25 @@ def _diagnostics_snapshot() -> dict:
         'auto_stale_result_discarded': counters.get(
             'auto_stale_result_discarded', 0),
         'pass_rate': (gate_passed / gate_checked) if gate_checked else 0.0,
-        'stable_frame_count': analysis_config.get('stable_frame_count', 3),
+        'stable_frame_count': frame_gate.snapshot().get(
+            'stable_frames', analysis_config.get('stable_frame_count', 3)),
         'min_confidence': analysis_config.get('min_confidence', 0.5),
+        'consensus_samples_used': counters.get(
+            'stream_consensus_samples_used', 0),
+        'consensus_candidates': counters.get(
+            'stream_consensus_candidates', 0),
+        'consensus_support_rejected': counters.get(
+            'stream_consensus_support_rejected', 0),
+        'consensus_confirmed': counters.get(
+            'stream_consensus_confirmed', 0),
+    }
+    stability = {
+        'policy': analysis_config.get('stability_policy', 'legacy'),
+        'mode': gate_mode(analysis_config),
+        'scene_enabled': scene_stability_enabled(analysis_config),
+        'source_type': analysis_config.get('source_type'),
+        'analysis_interval': analysis_interval_for_config(analysis_config),
+        'gate': frame_gate.snapshot() if hasattr(frame_gate, 'snapshot') else {},
     }
 
     provider = {
@@ -755,6 +778,7 @@ def _diagnostics_snapshot() -> dict:
         'metrics': snapshot,
         'frame_diff': frame_diff,
         'gate': gate,
+        'stability': stability,
         'ui': _ui_state_payload(),
         'variation': _variation_payload(),
         'provider': provider,
@@ -1090,7 +1114,7 @@ def update_config():
         auto_play_expected_side = None
         _reset_ui_state()
         _reset_variation_state()
-        frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
+        frame_gate = build_stability_gate(analysis_config)
         _analyzer_rebuild_error = None
         analysis_run_id += 1
         # 输入源可能已改（RTMP 地址/模拟器窗口），释放旧的采集对象
@@ -1886,6 +1910,9 @@ def analysis_loop():
             round_start = time.perf_counter()
             run_id = analysis_run_id
             timings = {}
+            use_consensus = uses_temporal_consensus(analysis_config)
+            scene_mode = scene_stability_enabled(analysis_config)
+            source_type = analysis_config.get('source_type')
 
             # 获取最新帧
             frame = None
@@ -1942,15 +1969,22 @@ def analysis_loop():
                     frame = None
 
             if frame is not None and analyzer:
-                t_diff = time.perf_counter()
                 threshold = frame_diff_threshold_for(analysis_config)
-                change = check_frame_change(
-                    frame, last_board_roi, last_analyzed_signature,
-                    threshold, metrics)
-                timings['diff'] = time.perf_counter() - t_diff
+                if use_consensus:
+                    # RTMP/眼镜短窗融合需要连续采样：静态棋盘也必须进入窗口，
+                    # 因此不按帧差跳过，避免 10Hz 样本被整段跳过。
+                    change = None
+                else:
+                    t_diff = time.perf_counter()
+                    change = check_frame_change(
+                        frame, last_board_roi, last_analyzed_signature,
+                        threshold, metrics)
+                    timings['diff'] = time.perf_counter() - t_diff
 
-                if not change.changed:
-                    frame_gate.reset()
+                freeze_on_unchanged = (scene_mode and source_type == 'emulator')
+                if change is not None and not change.changed:
+                    if not freeze_on_unchanged:
+                        frame_gate.reset()
                     logger.info(
                         f"画面无变化，跳过（ROI 差异 {change.score:.2f} < 阈值 {threshold:g}）")
                 else:
@@ -1974,17 +2008,34 @@ def analysis_loop():
                             auto_expected_fen = auto_play_expected_fen
                             auto_expected_board = auto_play_expected_board
                             auto_expected_side = auto_play_expected_side
-                        decision = evaluate_prepared(
-                            prepared, gate=frame_gate,
-                            last_fen=last_analyzed_fen,
-                            last_side=last_analyzed_side,
-                            min_confidence=analysis_config.get('min_confidence', 0.5),
-                            metrics=metrics,
-                            can_submit=lambda: run_id == analysis_run_id and running,
-                            auto_expected_fen=auto_expected_fen,
-                            auto_expected_board=auto_expected_board,
-                            auto_expected_side=auto_expected_side)
+                        if use_consensus:
+                            decision = evaluate_stream_consensus(
+                                prepared, gate=frame_gate,
+                                last_fen=last_analyzed_fen,
+                                last_side=last_analyzed_side,
+                                metrics=metrics,
+                                sample_time=time.monotonic(),
+                                can_submit=lambda: (
+                                    run_id == analysis_run_id and running))
+                        else:
+                            decision = evaluate_prepared(
+                                prepared, gate=frame_gate,
+                                last_fen=last_analyzed_fen,
+                                last_side=last_analyzed_side,
+                                min_confidence=analysis_config.get(
+                                    'min_confidence', 0.5),
+                                metrics=metrics,
+                                can_submit=lambda: (
+                                    run_id == analysis_run_id and running),
+                                auto_expected_fen=auto_expected_fen,
+                                auto_expected_board=auto_expected_board,
+                                auto_expected_side=auto_expected_side)
                         action = decision.action
+                        if (use_consensus and action == 'submit'
+                                and decision.board is not None):
+                            # 引擎必须分析短窗确认后的融合棋盘，而不是可能
+                            # 仍有单个错误棋子的当前帧。
+                            prepared = consensus_prepared(prepared, decision)
 
                         if action in ('rejected_occluded', 'rejected_confidence'):
                             logger.info(f"稳定帧闸门: 拒识（{decision.reason}）")
@@ -1997,13 +2048,25 @@ def analysis_loop():
                         else:
                             # 新局面/新执子：旧结果的箭头坐标已失效，先摘掉旧箭头，
                             # 避免新棋盘画面继续叠加上一局走法；新结果返回后再显示（R14）。
-                            if (decision.fen != last_analyzed_fen
-                                    or decision.side != last_analyzed_side):
+                            if (decision.fen is not None
+                                    and (decision.fen != last_analyzed_fen
+                                         or decision.side != last_analyzed_side)):
                                 latest_arrow = None
 
                             if action == 'waiting':
-                                logger.info("稳定帧闸门: 等待 FEN 连续一致 "
-                                            f"({decision.streak}/{frame_gate.stable_frames})")
+                                if use_consensus:
+                                    # 头动/平移时继续跟踪棋盘，预览与后续采样
+                                    # 不依赖旧位置；等待期间保持已有箭头。
+                                    last_board_roi, last_analyzed_signature = (
+                                        board_tracking_from_prepared(
+                                            frame, prepared))
+                                    logger.info(
+                                        f"稳定确认: {decision.reason}")
+                                else:
+                                    logger.info(
+                                        "稳定帧闸门: 等待 FEN 连续一致 "
+                                        f"({decision.streak}/"
+                                        f"{frame_gate.stable_frames})")
                             elif action == 'dedup':
                                 # 棋盘可能已平移但局面未变：位置与签名必须独立于
                                 # 引擎结果更新，否则 ROI 会停留在旧位置（R13）。
@@ -2138,17 +2201,24 @@ def analysis_loop():
                                 elif run_id == analysis_run_id and running:
                                     metrics.count('engine_failures')
                     else:
-                        # 检测明确失败（prepare_analysis 返回 None）：本帧不属于
-                        # 连续稳定序列，必须清空此前累计的一致帧计数（R11）。
-                        frame_gate.reset()
-                        logger.info("检测失败，稳定帧计数已重置")
+                        if use_consensus:
+                            # 短时遮挡/检测失败不清空短窗历史，样本会按窗口
+                            # 自然过期；恢复后可直接复用窗口内剩余证据。
+                            logger.info(
+                                "检测失败，保留短窗样本直至窗口过期")
+                        else:
+                            # 检测明确失败（prepare_analysis 返回 None）：本帧
+                            # 不属于连续稳定序列，清空此前累计计数（R11）。
+                            frame_gate.reset()
+                            logger.info("检测失败，稳定帧计数已重置")
 
             timings['total'] = time.perf_counter() - round_start
             _record_round_timings(timings)
             
             # 按固定开始节拍等待，扣除本轮处理耗时，避免实际周期被处理时间拉长
             elapsed = time.perf_counter() - round_start
-            time.sleep(max(0.0, float(analysis_config['analysis_interval']) - elapsed))
+            time.sleep(max(
+                0.0, analysis_interval_for_config(analysis_config) - elapsed))
             
         except Exception as e:
             logger.error(f"分析循环出错: {e}")
@@ -2172,7 +2242,7 @@ def init_app(config=None, config_file_path=None, port: int = 5000, tunnel=None):
     
     config_file = config_file_path
     analysis_config = normalize_config(config) if config else load_config(config_file_path)
-    frame_gate = StableFrameGate(analysis_config.get('stable_frame_count', 3))
+    frame_gate = build_stability_gate(analysis_config)
     ui_state_detector = UiStateDetector()
     _reset_ui_state()
     _reset_variation_state()

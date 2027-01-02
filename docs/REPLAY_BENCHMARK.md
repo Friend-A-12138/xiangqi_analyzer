@@ -55,6 +55,7 @@ python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect
 
 - 使用 `config/config.json` 中的模型/引擎/provider 路径（`--config` 可换）。
 - 默认（单图模式）与 `--realtime` 互不影响：默认逐张调用 `analyze_image()` 测单图/单次完整耗时；`--realtime` 使用与 Web 实时循环相同的帧差、质量/FEN 校验、稳定帧闸门和去重判定，只有放行且不重复时才提交引擎。
+- `stability_policy=scene` 且输入源为模拟器时，`--realtime` 使用 `emulator_stable_frame_count`（默认 2）连续确认；屏幕输入仍用 `stable_frame_count`。静态图片集没有短窗融合所需的时间戳，因此 `scene+stream` 会提示改用 `scripts/rtmp/run_rtmp_replay.py` 回放 RTMP 视频。
 - 单图模式输出：逐帧 `wall_ms`、`detect_ms`、`recognize_ms`、`engine_ms`，以及 `summary`（阶段均值、墙钟 mean/median/min/max）。
 - `--realtime` 模式额外为每帧输出 `action`（`frame_diff_skipped`、`detection_failed`、`gate_rejected_*`、`gate_waiting`、`dedup`、`submit`）和 `engine_submitted`，并在 `summary.realtime_counts` 输出 `detections`、帧差跳过/变化数、`gate_checked`、`gate_waiting`、三类拒识、`gate_rejected_total`、`gate_passed`、`fen_dedup_skipped`、`engine_submitted`。相同序列与 Web 实时循环的计数口径一致。
 - `--detect-only`、`--realtime` 和不带模式的单图/完整分析互斥。

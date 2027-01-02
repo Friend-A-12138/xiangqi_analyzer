@@ -32,7 +32,7 @@ from src.metrics import metrics  # noqa: E402
 from src.monitoring import build_monitor_counts  # noqa: E402
 from src.realtime_pipeline import (board_tracking_from_prepared,
                                    check_frame_change, evaluate_prepared)  # noqa: E402
-from src.stable_gate import StableFrameGate  # noqa: E402
+from src.stability import build_stability_gate, uses_temporal_consensus  # noqa: E402
 
 IMAGE_SUFFIXES = ('.png', '.jpg', '.jpeg', '.bmp')
 
@@ -106,6 +106,10 @@ def main(argv=None):
 
     config_path = args.config if Path(args.config).is_absolute() else ROOT / args.config
     config = normalize_config(load_config(str(config_path)))
+    if uses_temporal_consensus(config):
+        print('该回放集是静态图片序列，缺少短窗融合所需的时间戳；'
+              '请使用 scripts/rtmp/run_rtmp_replay.py 回放 RTMP 视频')
+        return 2
 
     metrics.reset()
     analyzer = XiangqiAnalyzer(
@@ -119,7 +123,8 @@ def main(argv=None):
 
     rows = []
     # 实时回放模式复用 web 实时循环的判定状态
-    realtime_gate = StableFrameGate(config.get('stable_frame_count', 3))
+    # 模拟器/屏幕在分场景模式下按各自帧数连续确认；兼容模式保持旧行为。
+    realtime_gate = build_stability_gate(config)
     realtime_roi = None
     realtime_signature = None
     realtime_last_fen = None

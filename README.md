@@ -245,6 +245,15 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
   "variation_threshold": 2,
   "think_time": 2000,
   "analysis_interval": 3,
+  "stability_policy": "legacy",
+  "emulator_stable_frame_count": 2,
+  "stream_analysis_interval": 0.1,
+  "stream_consensus_window_sec": 0.5,
+  "stream_consensus_min_samples": 5,
+  "stream_consensus_min_cell_obs": 2,
+  "stream_consensus_max_occluded_cells": 10,
+  "stream_consensus_confirmations": 2,
+  "stream_consensus_min_support": 0.9,
   "frame_diff_threshold": 3.0,
   "frame_diff_thresholds": {"file": 3.0, "emulator": 5.0, "screen": 8.0, "stream": 12.0},
   "max_users": 5,
@@ -278,13 +287,22 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 | `mumu_install_path` | 空 | MuMu 安装根目录（包含 `shell` 或 `nx_device`）；留空时按运行中的 MuMu 进程、Windows 卸载注册表和常见目录自动探测 |
 | `mumu_instance_index` | `0` | MuMu 多开实例编号（0-99）；只有多开时需要改，主实例通常为 0 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
-| `analysis_interval` | 3 | 实时分析间隔（秒） |
+| `analysis_interval` | 3 | 实时分析间隔（秒）；模拟器/屏幕/兼容模式使用，分场景 RTMP 改用 `stream_analysis_interval` |
+| `stability_policy` | `legacy` | 稳定确认策略：`legacy` 所有实时源沿用旧连续帧规则；`scene` 按输入源分场景（模拟器 2 帧、RTMP 短窗逐格融合、屏幕保持 `stable_frame_count`） |
+| `emulator_stable_frame_count` | 2 | `scene` 模式下模拟器连续确认帧数（1–30）；`legacy` 模式忽略此项 |
+| `stream_analysis_interval` | 0.1 | `scene` 模式下 RTMP/眼镜分析采样节拍（秒，0.05–1.0） |
+| `stream_consensus_window_sec` | 0.5 | RTMP 短窗融合的时间窗口（秒，0.1–2.0） |
+| `stream_consensus_min_samples` | 5 | 窗口内至少需要的可用样本数（2–30） |
+| `stream_consensus_min_cell_obs` | 2 | 每个格子至少需要的有效观测次数（1–30；`x` 不计） |
+| `stream_consensus_max_occluded_cells` | 10 | 单帧遮挡格数超过该值时不入窗（0–90），但不删除已有历史样本 |
+| `stream_consensus_confirmations` | 2 | 融合候选需要连续一致的次数（1–10） |
+| `stream_consensus_min_support` | 0.9 | 逐格加权投票的平均支持度下限（0–1） |
 | `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），`0` 表示不跳过；`frame_diff_thresholds` 缺失该场景时作为回退 |
 | `frame_diff_thresholds` | 见下 | 按输入源场景化的帧差阈值：`{"file": 3.0, "emulator": 5.0, "screen": 8.0, "stream": 12.0}`（模拟器静止画面阈值较低、实拍抖动/视频流阈值高；模拟器默认 5.0 来自实测渲染噪声上限 2.72） |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | 物理核数 / 512 | 引擎启动时下发：`Threads` 默认取 CPU 物理核数，`Hash` 单位 MB |
 | `onnx_providers` | CUDA→CPU | ONNX Runtime provider，不可用时自动回退 CPU |
-| `stable_frame_count` | 3 | 稳定帧闸门：FEN 连续 N 帧一致才提交引擎（实时循环） |
+| `stable_frame_count` | 3 | 连续稳定帧数：`legacy` 模式所有实时源使用；`scene` 模式下屏幕输入使用 |
 | `min_confidence` | 0.5 | 平均置信度低于该值的帧直接拒识；含遮挡（`x`）的帧一律拒识 |
 | `enable_tunnel` / `tunnel_type` / `tunnel_config` | 关闭 / ngrok | 内网穿透配置 |
 
@@ -304,9 +322,27 @@ GPU 第一次推理会明显变慢（本机约 12 秒），之后稳定在 0.03 
 > 还没有 ROI 时先执行一次检测。ROI 外部的计时器、动画等变化不再触发分析。
 > 实拍抖动画面请使用 `stream` 场景（默认阈值 12.0）或自行调整 `frame_diff_thresholds`；`frame_diff_threshold` 为旧配置兼容项。
 
-**稳定帧闸门与渐进输出（实时循环）**：检测后先做质量检查——有棋子被遮挡（`x`）或平均置信度低于
-`min_confidence` 的帧直接拒识；通过了质量检查的帧，还需 FEN 连续 `stable_frame_count` 帧一致才提交引擎，
-避免换局/动画中间帧抖动引发误判。引擎搜索过程中会持续解析 UCI `info`（depth/score/pv），
+**稳定确认与渐进输出（实时循环）**：默认 `stability_policy=legacy` 保持旧行为——检测后先做质量检查，
+有棋子被遮挡（`x`）或平均置信度低于 `min_confidence` 的帧直接拒识；通过了质量检查的帧，还需 FEN 连续
+`stable_frame_count` 帧一致才提交引擎，避免换局/动画中间帧抖动引发误判。
+
+设置为 `stability_policy=scene` 后按输入源拆分：
+
+- **模拟器 `emulator`**：连续 `emulator_stable_frame_count`（默认 2）个合法 FEN 一致即放行，仍按
+  `analysis_interval` 采样；帧差判定无变化时冻结计数而不是重置。自动下棋点击前的局面复核保持不变。
+- **RTMP/眼镜 `stream`**：按 `stream_analysis_interval`（默认 0.1 秒）连续采样，短窗融合期间不执行帧差跳过。
+  最近 `stream_consensus_window_sec`（默认 0.5 秒）内的样本逐格按置信度加权投票；被遮挡格按缺失处理，
+  单帧遮挡超过 `stream_consensus_max_occluded_cells`（默认 10）或找不到红帅无法定向的帧不入窗，但不会清空
+  已有窗口。只有融合后的 FEN 合法、窗口内至少 `stream_consensus_min_samples`（默认 5）个样本、每格至少
+  `stream_consensus_min_cell_obs`（默认 2）次有效观测、平均逐格支持度不低于
+  `stream_consensus_min_support`（默认 0.9），并且融合候选连续确认
+  `stream_consensus_confirmations`（默认 2）次后才提交引擎。引擎分析与最终结果使用融合后的棋盘，
+  不会沿用可能仍含错误棋子的当前单帧。界面保护命中时仍会清空短窗历史。
+- **屏幕 `screen`**：继续使用 `stable_frame_count` 连续确认。
+
+`scene` 模式只影响实时循环与对应回放脚本，单图/批量上传不受影响；`auto_play` 仍只对模拟器生效。
+如果以后在 RTMP 上启用自动点击，应使用比手动语音播报更严格的证据/确认参数，不能直接复用默认语音参数。
+引擎搜索过程中会持续解析 UCI `info`（depth/score/pv），
 通过 WebSocket 事件 `engine_progress` 在页面上实时显示当前深度、分数与临时最佳走法；
 `bestmove` 返回后才作为最终结果推送并生效。上传/批量单图分析不受稳定帧闸门影响。
 同一 FEN 成功分析后会记录 `last_analyzed_fen`：即使画面噪声反复触发帧差/检测并再次通过闸门，
@@ -426,7 +462,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，335 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，348 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -469,7 +505,7 @@ python tests/test_debug.py --interactive
 - **分段计时均值**：capture / ui_guard / diff / detect / recognize / engine / render / auto_verify / auto_play / total，以及 preview_capture / preview_render / warmup（次数、均值、P95、最小、最大、最近）；`ui_guard` 是界面状态识别耗时，`auto_verify` 是自动下棋在引擎返回后、点击前复核当前画面的耗时；
 - **当前 ONNX provider**：实际生效的 provider、配置值、可用列表与 onnxruntime 版本、两个模型会话的 provider；
 - **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
-- **稳定帧闸门**：稳定通过率 `gate_passed / gate_checked`（通过稳定检查，包含随后被 FEN 去重跳过的帧）、去重跳过 `fen_dedup_skipped`、自动拦截己方确认局面 `auto_own_move_skipped`、等待对手时忽略过渡局面 `auto_transient_rejected`、搜索完成时丢弃过期推荐 `auto_stale_result_discarded`、实际提交引擎 `engine_submitted`（在调用引擎前单独累计，不含自动拦截/过渡忽略），以及等待稳定、三类拒识次数；
+- **稳定确认**：当前策略（`legacy`/`scene`）、确认模式（连续帧/短窗融合）、实际分析间隔和当前窗口状态（样本数、覆盖时长、逐格支持度、候选连续次数）；连续模式下显示连续帧数，短窗模式下显示 `stream_consensus_*`（样本计入、方向不明/遮挡超限跳过、合法候选、支持度拒绝、确认输出）。同时保留稳定通过率 `gate_passed / gate_checked`、去重跳过、实际提交引擎 `engine_submitted`、等待稳定与三类拒识等计数；短窗模式下三类拒识不再适用；
 - **界面保护与变招**：界面保护当前状态/命中来源/累计拦截帧数；变招开关、阈值、局面记录、重复局面、触发/替代着/实际点击/无替代暂停/悔棋清空历史次数；
 - **RTMP/眼镜界面保护**：`stream` 输入只使用固定/扩展界面模板，不启用通用居中矩形遮罩，避免把眼镜视角里的实物棋盘误判成阻塞弹窗；模拟器/屏幕输入仍保留通用遮罩兜底；
 - 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。

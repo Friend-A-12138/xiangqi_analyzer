@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-02，pytest 收集 **335** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-02，pytest 收集 **348** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,9 +93,9 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**335 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**348 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
-- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 35；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 34；J MuMu IPC 增强控制 18。
+- 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 62；G 诊断、指标、日志与离线回放 42；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 36；J MuMu IPC 增强控制 18。
 
 ## 4. 测试点矩阵
 
@@ -109,7 +109,7 @@ python tests/test_debug.py --interactive
 | 记谱/箭头/语音 | 红黑路号、进退平、同列 2–5 子、多纵线重兵统一编号、箭头投影与尺寸、语音文本与页面脚本、Wake Lock | `test_xiangqi_notation.py`、`test_multi_file_pawn_notation.py`、`test_board_render.py`、`test_voice*.py` |
 | 引擎/UCI | uci 握手、setoption、走子方 FEN、bestmove/score、渐进 info 回调、请求锁、并发首次启动、读超时与 stop/迟到响应 | `test_engine.py`、`test_engine_concurrency.py`、`test_engine_timeouts.py`、`test_progressive_gate.py` |
 | 帧差与 ROI | 签名/阈值、变化检测、动态 ROI、局部小变化命中、静态帧跳过、阈值按来源读取 | `test_frame_diff.py`、`test_roi_frame_diff.py` |
-| FEN/闸门/去重 | 合法性规则、质量拒识、连续稳定帧、失败/拒识重置、FEN+执子去重、ROI/箭头随去重更新 | `test_fen_validation.py`、`test_fen_dedup.py`、`test_gate_detection_failure.py`、`test_progressive_gate.py`、`test_dedup_roi_arrow_tracking.py` |
+| FEN/闸门/去重 | 合法性规则、质量拒识、连续稳定帧、失败/拒识重置、FEN+执子去重、ROI/箭头随去重更新；分场景策略（模拟器 2 帧/冻结计数、RTMP 0.1s 短窗逐格融合、支持度与窗口过期、配置切换重建） | `test_fen_validation.py`、`test_fen_dedup.py`、`test_gate_detection_failure.py`、`test_progressive_gate.py`、`test_dedup_roi_arrow_tracking.py`、`test_stability_policies.py` |
 | 实时生命周期 | 运行中改配置重建、停止/重启丢弃在途结果、切换输入源释放旧对象、独立上传不污染视频执子、启动重置防抖 | `test_runtime_config_rebuild.py`、`test_stop_inflight.py`、`test_source_switch.py`、`test_upload_side_independence.py` |
 | 预览/箭头刷新 | 底图签名不变时箭头变化也推送、旧局面清箭头、箭头重投影、去重不重复推送 | `test_preview_arrow_refresh.py`、`test_dedup_roi_arrow_tracking.py` |
 | 诊断/日志/回放 | 指标计数、窗口/累计百分比与阶段耗时、诊断 API/页面、稳定通过/去重/实际提交区分、引擎失败与 RTMP 重连计数、脱敏幂等、回放汇总、实时回放与 Web 计数一致、监控脚本 JSON/CSV 输出 | `test_metrics.py`、`test_diagnostics*.py`、`test_log_redaction.py`、`test_replay*.py`、`test_monitoring.py` |
@@ -119,7 +119,7 @@ python tests/test_debug.py --interactive
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **335** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **348** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -128,7 +128,7 @@ python tests/test_debug.py --interactive
 | C | 棋盘朝向、执子推断与棋盘视图 | 36 |
 | D | 记谱、棋盘渲染与语音播报 | 49 |
 | E | 引擎 UCI、渐进输出与并发/超时 | 20 |
-| F | 实时分析链路、去重与运行状态 | 49 |
+| F | 实时分析链路、去重与运行状态 | 62 |
 | G | 诊断、指标、日志与离线回放 | 42 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
 | I | 模拟器自动下棋 | 36 |
@@ -436,9 +436,9 @@ python tests/test_debug.py --interactive
 | `test_index_template_has_engine_progress_hooks` | 首页包含渐进输出的显示区域与 socket 处理 |
 | `test_config_defaults_for_gate` | 稳定帧数与最低置信度的默认值及越界规范化。 |
 
-### F. 实时分析链路、去重与运行状态（49 个）
+### F. 实时分析链路、去重与运行状态（62 个）
 
-验证帧差/动态 ROI、FEN 合法性、稳定闸门失败重置、FEN+执子去重、去重时的 ROI/箭头更新、预览刷新、上传执子隔离及停止/重启/改配置/输入源切换的竞态。
+验证帧差/动态 ROI、FEN 合法性、稳定闸门失败重置、FEN+执子去重、去重时的 ROI/箭头更新、预览刷新、上传执子隔离、分场景稳定确认（模拟器 2 帧、RTMP 短窗逐格融合）及停止/重启/改配置/输入源切换的竞态。
 
 #### `tests/test_frame_diff.py`（7 个）
 
@@ -543,6 +543,24 @@ python tests/test_debug.py --interactive
 | `test_finish_analysis_uses_prepared_side_for_engine_notation_and_voice` | prepare 红方后共享状态已被改成黑方，完成旧请求仍按红方搜索/记谱/播报 |
 | `test_analyze_image_disables_video_side_history` | 独立图片入口显式关闭连续帧执子历史 |
 | `test_start_analysis_resets_side_history` | 重新开始实时分析时丢弃上一轮连续视频的执子防抖历史 |
+
+#### `tests/test_stability_policies.py`（13 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_config_defaults_and_scene_clamping` | 分场景稳定配置默认值、非法策略回退与范围钳制 |
+| `test_analysis_interval_is_selected_by_scene` | 仅 scene+stream 使用短采样间隔，其他源保持 `analysis_interval` |
+| `test_build_gate_by_source_and_policy` | 按策略/输入源选择连续闸门或短窗融合闸门 |
+| `test_temporal_consensus_requires_samples_and_confirmations` | 短窗需达到最少样本数，融合候选还需连续确认 |
+| `test_temporal_consensus_tolerates_missing_cells_and_occlusion` | 逐格缺失可投票；遮挡超限/方向不明帧不入窗但不丢历史 |
+| `test_temporal_consensus_support_gate_and_window_expiry` | 平均支持度不足拒绝；超出窗口的旧样本过期 |
+| `test_evaluate_stream_consensus_counts_submit_and_dedup` | 短窗放行、引擎提交、FEN 去重与计数；stale 不更新窗口 |
+| `test_scene_emulator_uses_two_frames_and_freezes_on_no_change` | scene 模拟器 2 帧确认，帧差无变化冻结而不重置计数 |
+| `test_scene_stream_loop_bypasses_frame_diff_and_uses_short_interval` | scene RTMP 循环绕过帧差并采用短采样节拍 |
+| `test_consensus_engine_uses_fused_board_not_raw_frame` | 融合纠正单帧错误后，引擎实际分析融合棋盘而非原始单帧 |
+| `test_config_switch_rebuilds_gate_and_diagnostics` | 保存配置后重建稳定闸门，诊断数据反映策略与模式 |
+| `test_settings_and_diagnostics_templates_expose_scene_policy` | 设置页提供策略开关，诊断页显示模式与短窗状态 |
+| `test_rtmp_replay_uses_scene_consensus_by_default_interval` | RTMP 回放按 scene 策略自动采用 0.1 秒与短窗融合 |
 
 ### G. 诊断、指标、日志与离线回放（42 个）
 

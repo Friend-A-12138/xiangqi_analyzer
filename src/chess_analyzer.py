@@ -976,6 +976,21 @@ class XiangqiAnalyzer:
             # 统一成 FEN 顺序（第0行黑方底线），再按我方执子生成显示方向
             board = self._layout_to_board(layout_pgn)
             fen = self._board_to_fen(board)
+            orientation_known = any('K' in row for row in layout_pgn)
+            # 逐格短窗融合需要与 board 相同朝向的逐格分数；检测器返回的
+            # scores 是原始提交方向，红帅在上方时随 board 一起旋转 180°。
+            cell_scores = None
+            try:
+                raw_scores = detect_result.get('scores') or []
+                if (len(raw_scores) == 10
+                        and all(len(row) == 9 for row in raw_scores)):
+                    cell_scores = [
+                        [float(value) for value in row] for row in raw_scores]
+                    if board != layout_pgn:
+                        cell_scores = [
+                            list(reversed(row)) for row in cell_scores[::-1]]
+            except (TypeError, ValueError):
+                cell_scores = None
 
             # 显式 red/black 直接使用；auto 按原图几何推断（带连续帧迟滞）
             effective_side = self._resolve_player_side(
@@ -997,6 +1012,8 @@ class XiangqiAnalyzer:
                 'detect_time': detect_result.get('detect_time', 0.0),
                 'time_info': detect_result.get('time_info', ''),
                 'occluded_count': detect_result.get('occluded_count', 0),
+                'cell_scores': cell_scores,
+                'orientation_known': orientation_known,
                 'player_side': effective_side,
                 'player_side_mode': self.player_side,
                 'keypoints': detect_result.get('keypoints'),

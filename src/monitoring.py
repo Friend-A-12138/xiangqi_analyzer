@@ -23,6 +23,9 @@ MONITOR_COUNTER_KEYS = (
     'rtmp_starts', 'rtmp_start_failures', 'rtmp_frames_read',
     'rtmp_read_failures', 'rtmp_reconnect_attempts',
     'rtmp_reconnect_success', 'rtmp_reconnect_failures',
+    'stream_consensus_samples_used', 'stream_consensus_orientation_unknown',
+    'stream_consensus_occluded_over_limit', 'stream_consensus_candidates',
+    'stream_consensus_support_rejected', 'stream_consensus_confirmed',
 )
 
 

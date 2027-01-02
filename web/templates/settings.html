@@ -190,6 +190,22 @@
                             <input type="range" class="form-range" id="analysis-interval" min="1" max="10" step="1" 
                                    value="{{ config.analysis_interval }}">
                         </div>
+                        <div class="mb-3">
+                            <label for="stability-policy" class="form-label">稳定确认策略</label>
+                            <select class="form-select" id="stability-policy">
+                                <option value="legacy" {% if config.stability_policy == 'legacy' %}selected{% endif %}>
+                                    兼容模式（所有输入源继续按连续稳定帧确认）
+                                </option>
+                                <option value="scene" {% if config.stability_policy == 'scene' %}selected{% endif %}>
+                                    分场景（模拟器 2 帧；RTMP 使用短窗逐格融合）
+                                </option>
+                            </select>
+                            <div class="form-text">
+                                兼容模式：所有输入源沿用“连续 {{ config.stable_frame_count }} 帧 FEN 一致”的旧行为。
+                                分场景模式：模拟器连续 {{ config.emulator_stable_frame_count }} 帧；RTMP/眼镜以 {{ config.stream_analysis_interval }} 秒采样，在 {{ config.stream_consensus_window_sec }} 秒窗口内逐格投票（逐格支持度 ≥ {{ config.stream_consensus_min_support }} 且连续确认 {{ config.stream_consensus_confirmations }} 次）；屏幕输入保持连续 {{ config.stable_frame_count }} 帧。
+                                RTMP 短窗参数可在配置文件中调整。策略在保存后的分析轮次生效，不影响单图/批量分析。
+                            </div>
+                        </div>
                         <div class="row">
                             <div class="col-6">
                                 <div class="mb-3">
@@ -832,6 +848,7 @@ function saveSettings(event) {
         player_side: document.getElementById('player-side').value,
         think_time: parseInt(document.getElementById('think-time').value),
         analysis_interval: parseInt(document.getElementById('analysis-interval').value),
+        stability_policy: document.getElementById('stability-policy').value,
         frame_diff_thresholds: thresholds,
         uci_options: {
             Threads: parseInt(document.getElementById('uci-threads').value) || 1,

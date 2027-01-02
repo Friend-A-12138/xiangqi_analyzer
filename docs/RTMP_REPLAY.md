@@ -84,14 +84,16 @@ python scripts/rtmp/run_rtmp_replay.py \
 
 也可以显式传一个或多个 `--video`。常用参数：
 
-- `--every`：按录像时间抽样间隔，默认 1 秒，对齐实时服务通常的 1 秒节拍；
+- `--every`：按录像时间抽样间隔；未指定时，`legacy` 模式为 1 秒，分场景 RTMP 模式取
+  `stream_analysis_interval`（默认 0.1 秒），与实时循环一致；分场景模式下若手动指定更大的
+  间隔，需要保证短窗内仍能收集到 `stream_consensus_min_samples` 个样本，否则不会放行；
 - `--think-time`：回放引擎思考时间，默认使用配置文件；
 - `--max-frames`：限制样本量，0 为全部；
 - `--no-ui-guard` / `--no-frame-diff`：仅用于隔离排查，默认与实时循环一致；
 - `--max-failure-images`：默认 0（全部失败帧都保存）；需要控制磁盘时可设上限；
 - `--overwrite`：覆盖该输出目录之前的回放产物（默认拒绝，避免混用旧失败帧）。
 
-回放流程与 Web 实时循环的 RTMP 分支一致：
+回放流程与 Web 实时循环的 RTMP 分支一致。默认 `legacy` 模式：
 
 ```
 界面保护 -> 动态 ROI 帧差 -> prepare_analysis（真实 ONNX 模型）
@@ -102,6 +104,24 @@ python scripts/rtmp/run_rtmp_replay.py \
 界面保护拦截帧与实时循环一样清空闸门、动态 ROI；帧差无变化时也重置闸门。
 每个录像分段开始时重置稳定帧/去重状态，避免跨断流把不同时间拼成“连续稳定”。
 
+配置 `stability_policy=scene` 时，回放按 RTMP/眼镜口径选择短窗逐格融合：
+
+```
+界面保护 -> prepare_analysis -> 短窗样本入窗（方向/遮挡上限）
+         -> 逐格加权投票 -> 融合 FEN 合法 + 逐格支持度 -> 连续确认 -> FEN 去重
+         -> finish_analysis（仅确认且非重复时）
+```
+
+短窗模式与实时循环一样绕过帧差跳过，保证静止棋盘也能以 10Hz 入窗；界面保护仍清空窗口，
+检测失败不清空已有样本（按窗口时间自然过期）。单帧遮挡/低置信度/非法 FEN 不再整帧拒识，
+确认放行后引擎分析与结果展示使用融合后的棋盘/FEN（不会继续使用当前单帧可能错误的棋盘），
+因此 `frames.jsonl` 中通常只出现 `detection_failed` 失败类型和短窗 `waiting`，不再出现三类
+`gate_rejected_*`。`summary.json` 的 `meta.sampling` 会记录 `stability_mode` 与实际
+`every_sec`，`config` 会记录策略和全部短窗参数，`counts` 会记录 `stream_consensus_*` 计数器。
+
+> 注意：短窗模式对 RTMP 录像有意义；回放静态图片集的
+> `scripts/replay/run_replay.py` 在 `scene+stream` 配置下会直接报错退出，因为图片之间缺少可信的时间戳。
+
 > **RTMP/眼镜场景的界面保护只使用固定/扩展模板**（结算页、3D 结算、断线及
 > `blocking_*.png`），不启用“中央大矩形就是弹窗”的通用遮罩启发式。眼镜可能
 > 拍摄实物棋盘，棋盘本身也是中央矩形；T04 测量中曾有 13/71 帧因此被误判为
@@ -111,7 +131,7 @@ python scripts/rtmp/run_rtmp_replay.py \
 
 ## 5. 失败类型与产物
 
-| 回放 action | `failure_type` | 原始帧/触发条件 |
+| 回放 action（连续确认模式） | `failure_type` | 原始帧/触发条件 |
 |---|---|---|
 | `detection_failed` | `detector_failed` | `prepare_analysis` 返回 `None`（检测器失败/未找到棋盘） |
 | `rejected_occluded` | `occluded` | `occluded_count > 0`（遮挡优先于置信度判断） |
@@ -121,6 +141,10 @@ python scripts/rtmp/run_rtmp_replay.py \
 界面保护（`ui_guard_blocked`）是安全暂停，不是棋盘识别失败统计；它单独
 保存到 `blocked/`，并在摘要中计数。`waiting`、`dedup`、`frame_diff_skipped`
 也保留在逐帧索引中，但不计入四类失败。
+
+短窗融合模式下，上表三类 `rejected_*` 不适用：这些单帧问题进入逐格投票窗口，
+只有检测器完全失败才记 `detection_failed`；窗口样本数、方向和遮挡跳过、合法候选、
+支持度拒绝、连续确认分别见 `counts` 的 `stream_consensus_*` 字段。
 
 输出目录：
 

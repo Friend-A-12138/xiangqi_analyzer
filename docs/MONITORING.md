@@ -46,12 +46,30 @@ python scripts/monitor/monitor.py --duration 120 --interval 2
 | `detect_success_rate` | `detect_successes / detections` |
 | `valid_fen_rate` | `(gate_checked - gate_rejected_invalid) / gate_checked` |
 | `gate_rejected_occluded` / `gate_rejected_confidence` / `gate_rejected_invalid` | 遮挡 / 低置信度 / 非法 FEN 拒识次数 |
-| `gate_waiting` | 已通过质量/FEN 检查但还在等待连续稳定帧的次数 |
-| `gate_passed` | 通过稳定帧闸门的次数（含随后被 FEN 去重跳过的帧） |
+| `gate_waiting` | 已进入稳定确认但尚未放行的次数：连续模式下为等待连续帧，短窗模式下为等待样本/合法候选/支持度/连续确认 |
+| `gate_passed` | 通过稳定确认的次数（含随后被 FEN 去重跳过的帧）；短窗模式下包含融合确认输出 |
 | `fen_dedup_skipped` | 稳定通过但同 FEN + 执子已分析、跳过引擎的次数 |
 | `engine_submitted` | 真正调用引擎搜索的次数 |
 | `engine_failures` | 提交引擎后未返回结果/失败的超时次数 |
 | `frame_diff_changed` / `frame_diff_skipped` | 触发检测 / 被帧差跳过的次数 |
+
+### RTMP 短窗融合（`stability_policy=scene`）
+
+以下计数器只在分场景 RTMP 模式产生；兼容/连续确认模式下为 0。
+
+| 字段 | 定义 |
+|---|---|
+| `stream_consensus_samples_used` | 通过方向与遮挡上限检查、真正加入短窗的样本数 |
+| `stream_consensus_orientation_unknown` | 找不到红帅、无法确定棋盘朝向而未入窗的帧数（不清空已有窗口） |
+| `stream_consensus_occluded_over_limit` | 遮挡格数超过 `stream_consensus_max_occluded_cells` 而未入窗的帧数（不清空已有窗口） |
+| `stream_consensus_candidates` | 融合出的 FEN 合法且平均逐格支持度达标的次数 |
+| `stream_consensus_support_rejected` | 融合 FEN 合法但平均逐格支持度低于下限的次数 |
+| `stream_consensus_confirmed` | 融合候选达到连续确认次数并放行的次数（含随后被 FEN 去重跳过的帧） |
+
+短窗模式下单帧的遮挡、低置信度和单帧 FEN 非法不再计入 `gate_rejected_*`，而是作为逐格证据
+进入窗口；最终只有融合后的合法 FEN、支持度和连续确认同时满足才会提交引擎。因此此时
+`valid_fen_rate` 和三类拒识计数不能直接解释为“多少帧不能用于下棋”。`frame_diff_*` 在短窗模式
+不计数（不执行帧差跳过），界面保护命中仍会清空窗口。
 
 ### 自动下棋、界面保护与变招
 

@@ -43,14 +43,23 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 | `mumu_install_path` | 空 | MuMu 安装根目录（包含 `shell` 或 `nx_device`）；留空时自动从运行中的进程、卸载注册表和常见目录探测 |
 | `mumu_instance_index` | `0` | MuMu 多开实例编号（0-99），主实例通常为 0 |
 | `think_time` | 2000 | 引擎思考时间（毫秒） |
-| `analysis_interval` | 3 | 实时分析间隔（秒） |
+| `analysis_interval` | 3 | 实时分析间隔（秒）；模拟器/屏幕/兼容模式使用 |
+| `stability_policy` | `legacy` | 稳定确认策略：`legacy` 保持旧行为；`scene` 启用分场景策略（模拟器 2 帧、RTMP 0.1 秒采样 + 短窗逐格融合、屏幕保持连续 3 帧） |
+| `emulator_stable_frame_count` | 2 | `scene` 模式下模拟器连续确认帧数 |
+| `stream_analysis_interval` | 0.1 | `scene` 模式下 RTMP/眼镜分析采样间隔（秒，0.05–1.0） |
+| `stream_consensus_window_sec` | 0.5 | RTMP 短窗融合窗口（秒） |
+| `stream_consensus_min_samples` | 5 | 短窗内最少可用样本数 |
+| `stream_consensus_min_cell_obs` | 2 | 每个格子最少有效观测次数 |
+| `stream_consensus_max_occluded_cells` | 10 | 单帧遮挡超过该格数时不入窗（不清空历史） |
+| `stream_consensus_confirmations` | 2 | 融合候选连续确认次数 |
+| `stream_consensus_min_support` | 0.9 | 平均逐格支持度下限 |
 | `frame_diff_threshold` | 3.0 | 画面变化阈值（灰度均方差），0 不跳过；场景化阈值缺失时回退 |
 | `frame_diff_thresholds` | `{"file":3.0,"emulator":5.0,"screen":8.0,"stream":12.0}` | 按输入源场景的帧差阈值：模拟器静止画面默认 5.0（实测渲染噪声上限 2.72），实拍/视频流抖动阈值更高。比较范围为最近检测得到的动态棋盘 ROI |
 | `max_users` | 5 | 账号数量与在线人数上限（1-20） |
 | `uci_options` | `Threads=物理核数, Hash=512` | 引擎启动时下发；`Hash` 单位 MB |
 | `onnx_providers` | `["CUDAExecutionProvider","CPUExecutionProvider"]` | 检测模型 provider，不可用时自动回退 CPU |
-| `stable_frame_count` | 3 | 稳定帧闸门：FEN 连续 N 帧一致才提交引擎（仅实时循环） |
-| `min_confidence` | 0.5 | 平均置信度低于该值的帧拒识；含遮挡 `x` 的帧一律拒识 |
+| `stable_frame_count` | 3 | 连续稳定帧数：`legacy` 模式所有实时源使用；`scene` 模式下屏幕输入使用 |
+| `min_confidence` | 0.5 | 连续确认模式下平均置信度低于该值的帧拒识；含遮挡 `x` 的帧一律拒识（RTMP 短窗模式使用逐格证据与支持度） |
 | `enable_tunnel` | false | 是否启用内网穿透 |
 | `tunnel_type` | ngrok | `ngrok` / `frp` |
 | `tunnel_config` | `{}` | ngrok：`auth_token`、`region`；frp：`server_addr`、`server_port`、`token`、`subdomain` |
@@ -58,6 +67,13 @@ Pikafish 引擎与模型的准备见 [QUICK_START.md](QUICK_START.md)。
 > 设置页的输入源值按类型分别记忆：切换「信号源类型」时，流地址、模拟器名称/窗口标题、截图区域会自动填入各自最后保存的值；从未保存过的类型使用默认值（模拟器 `MuMu`、流地址 `rtmp://127.0.0.1:1935/live/xiangqi`）。保存时写入完整 `source_values` 并同步当前 `source_value`；旧配置只有 `source_value` 时，加载后迁移到当前输入源，其他输入源保留默认值。
 
 > 设置页的「画面变化阈值」按**当前输入源**读写 `frame_diff_thresholds[source_type]`：切换输入源会显示各自保存的值，保存时保留其他输入源。旧配置若只有 `frame_diff_threshold` 而没有 `frame_diff_thresholds`，加载时会将该单值迁移到当前 `source_type` 的场景阈值（其他场景保留默认值）。
+
+> **稳定确认策略**：设置页「稳定确认策略」默认 `legacy`，所有实时源仍要求 FEN 连续 `stable_frame_count` 帧一致。
+> 选择 `scene` 后：模拟器改为连续 2 帧（`emulator_stable_frame_count`），帧差“无变化”时只冻结计数不重置；
+> RTMP/眼镜改为 0.1 秒采样并绕过帧差跳过，最近 0.5 秒的样本逐格加权投票，单帧遮挡/低置信度/非法 FEN
+> 不会直接清空历史，只有融合 FEN 合法、每格观测数达标、平均支持度 ≥0.9 且候选连续确认 2 次才提交引擎；
+> 屏幕输入保持连续 3 帧。界面保护命中时仍会清空稳定历史。`auto_play` 仍仅适用于模拟器，
+> 单图/批量上传不受影响。高级短窗参数可在配置文件中调整，详见 [README.md](../README.md)。
 
 ### 命令行参数
 
@@ -140,7 +156,7 @@ python main.py --engine-path Pikafish/src/pikafish.exe \
 
 ## 📈 监控脚本
 
-服务运行时可用监控脚本采样 `/api/diagnostics`，输出终端汇总、JSON 和 CSV，关注检测成功率、拒识分类、稳定帧闸门、引擎提交/失败、自动下棋、界面保护、变招和 RTMP 重连等指标：
+服务运行时可用监控脚本采样 `/api/diagnostics`，输出终端汇总、JSON 和 CSV，关注检测成功率、拒识分类、稳定确认（含短窗样本/候选/支持度拒绝）、引擎提交/失败、自动下棋、界面保护、变招和 RTMP 重连等指标：
 
 ```bash
 # 固定采样 60 秒
@@ -157,7 +173,7 @@ python scripts/monitor/monitor.py --duration 0 --interval 2
 
 ```bash
 python test_system.py          # 系统完整性
-python -m pytest               # 335 个单元/接口用例
+python -m pytest               # 348 个单元/接口用例
 python tests/test_pikafish.py <引擎路径>
 python tests/test_debug.py --interactive
 ```

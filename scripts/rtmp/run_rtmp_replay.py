@@ -41,12 +41,16 @@ if str(ROOT) not in sys.path:
 import cv2  # noqa: E402
 
 from src.chess_analyzer import XiangqiAnalyzer  # noqa: E402
-from src.config import load_config, normalize_config  # noqa: E402
+from src.config import (analysis_interval_for_config, load_config,  # noqa: E402
+                        normalize_config)
 from src.metrics import metrics  # noqa: E402
 from src.monitoring import build_monitor_counts, summarize_stages  # noqa: E402
 from src.realtime_pipeline import (board_tracking_from_prepared,  # noqa: E402
-                                   check_frame_change, evaluate_prepared)
-from src.stable_gate import StableFrameGate  # noqa: E402
+                                   check_frame_change, consensus_prepared,
+                                   evaluate_prepared,
+                                   evaluate_stream_consensus)
+from src.stability import (build_stability_gate, gate_mode,  # noqa: E402
+                           uses_temporal_consensus)
 from src.ui_state import UiStateDetector  # noqa: E402
 
 logger = logging.getLogger(__name__)
@@ -292,6 +296,8 @@ def build_summary(rows, *, videos, config, counts, stages, args,
                   warmup_result, failure_examples, blocked_examples,
                   failure_saved_count, blocked_saved_count):
     """生成聚合摘要；明细保存在 frames.jsonl 与 failure_index.csv。"""
+    replay_config = {**config, 'source_type': 'stream'}
+    use_consensus = uses_temporal_consensus(replay_config)
     total_failures, failure_breakdown = _failure_breakdown(counts)
     failure_detail_counts = defaultdict(int)
     for row in rows:
@@ -357,7 +363,10 @@ def build_summary(rows, *, videos, config, counts, stages, args,
                 'sampled_frames': len(rows),
                 'ui_guard_enabled': not bool(args.no_ui_guard),
                 'ui_generic_overlay': False,
-                'frame_diff_enabled': not bool(args.no_frame_diff),
+                'frame_diff_enabled': (
+                    not bool(args.no_frame_diff) and not use_consensus),
+                'stability_policy': replay_config.get('stability_policy'),
+                'stability_mode': gate_mode(replay_config),
                 'frame_diff_threshold': (
                     args.frame_diff_threshold if args.frame_diff_threshold
                     is not None else None),
@@ -373,6 +382,25 @@ def build_summary(rows, *, videos, config, counts, stages, args,
             'player_side': config.get('player_side'),
             'think_time_ms': int(think_time),
             'analysis_interval_sec': config.get('analysis_interval'),
+            'stability_policy': replay_config.get('stability_policy'),
+            'stability_mode': gate_mode(replay_config),
+            'effective_sampling_interval_sec': float(args.every),
+            'emulator_stable_frame_count': replay_config.get(
+                'emulator_stable_frame_count'),
+            'stream_analysis_interval': replay_config.get(
+                'stream_analysis_interval'),
+            'stream_consensus_window_sec': replay_config.get(
+                'stream_consensus_window_sec'),
+            'stream_consensus_min_samples': replay_config.get(
+                'stream_consensus_min_samples'),
+            'stream_consensus_min_cell_obs': replay_config.get(
+                'stream_consensus_min_cell_obs'),
+            'stream_consensus_max_occluded_cells': replay_config.get(
+                'stream_consensus_max_occluded_cells'),
+            'stream_consensus_confirmations': replay_config.get(
+                'stream_consensus_confirmations'),
+            'stream_consensus_min_support': replay_config.get(
+                'stream_consensus_min_support'),
             'stable_frame_count': config.get('stable_frame_count'),
             'min_confidence': config.get('min_confidence'),
             'frame_diff_threshold_stream': config.get(
@@ -481,6 +509,8 @@ def build_markdown(summary: dict) -> str:
         f"think_time={summary['engine']['think_time_ms']}ms，"
         f"UCI={summary['engine']['uci_options']}",
         f"- 检查配置：player_side={summary['config']['player_side']}，"
+        f"stability_policy={summary['config']['stability_policy']}（"
+        f"{summary['config']['stability_mode']}），"
         f"stable_frame_count={summary['config']['stable_frame_count']}，"
         f"min_confidence={summary['config']['min_confidence']}，"
         f"界面保护={'开启' if meta['sampling']['ui_guard_enabled'] else '关闭'}，"
@@ -720,8 +750,9 @@ def parse_args(argv=None):
         '--output', default='replay_sets/rtmp_analysis',
         help='输出目录（默认 replay_sets/rtmp_analysis）')
     parser.add_argument(
-        '--every', type=float, default=1.0,
-        help='抽样间隔秒（默认 1.0；真实实时服务通常按 1 秒节拍取帧）')
+        '--every', type=float, default=None,
+        help='抽样间隔秒（默认：分场景 RTMP 使用 stream_analysis_interval，'
+             '其他/兼容模式为 1.0）')
     parser.add_argument(
         '--max-frames', type=int, default=0,
         help='最多采样帧数，0 表示处理全部')
@@ -757,7 +788,7 @@ def parse_args(argv=None):
 
 def main(argv=None) -> int:
     args = parse_args(argv)
-    if args.every < 0.05:
+    if args.every is not None and args.every < 0.05:
         print('--every 至少为 0.05 秒')
         return 2
     if args.max_frames < 0 or args.max_failure_images < 0:
@@ -788,6 +819,13 @@ def main(argv=None) -> int:
     except Exception as exc:
         print(f'加载配置失败: {exc}')
         return 1
+    # 本脚本回放的是 RTMP/眼镜录像；分场景策略下按 stream 口径选择闸门与
+    # 默认采样间隔，避免回放与实时循环悄悄使用不同策略。
+    replay_config = {**config, 'source_type': 'stream'}
+    use_consensus = uses_temporal_consensus(replay_config)
+    if args.every is None:
+        args.every = (analysis_interval_for_config(replay_config)
+                      if use_consensus else 1.0)
 
     recording_path = ''
     if args.recording:
@@ -898,7 +936,7 @@ def main(argv=None) -> int:
             }
             videos_info.append(video_info)
 
-            frame_gate = StableFrameGate(config.get('stable_frame_count', 3))
+            frame_gate = build_stability_gate(replay_config)
             last_roi = None
             last_signature = None
             last_fen = None
@@ -990,8 +1028,9 @@ def main(argv=None) -> int:
                             frame_index += 1
                             continue
 
-                    # 2) 动态棋盘 ROI 帧差；无变化时同实时循环一样重置闸门。
-                    if not args.no_frame_diff:
+                    # 2) 动态棋盘 ROI 帧差；分场景 RTMP 短窗融合按实时循环
+                    # 一样绕过帧差，保证静态棋盘的 10Hz 样本也能入窗。
+                    if not args.no_frame_diff and not use_consensus:
                         t_diff = time.perf_counter()
                         change = check_frame_change(
                             frame, last_roi, last_signature,
@@ -1027,16 +1066,28 @@ def main(argv=None) -> int:
                     action = 'detection_failed'
                     details = {}
                     if prepared is None:
-                        frame_gate.reset()
+                        if not use_consensus:
+                            frame_gate.reset()
                         failure_detail = 'prepare_analysis 返回 None'
                     else:
                         details = _prepared_details(prepared)
                         row.update(details)
-                        decision = evaluate_prepared(
-                            prepared, gate=frame_gate, last_fen=last_fen,
-                            last_side=last_side,
-                            min_confidence=min_confidence, metrics=metrics)
+                        if use_consensus:
+                            decision = evaluate_stream_consensus(
+                                prepared, gate=frame_gate,
+                                last_fen=last_fen, last_side=last_side,
+                                metrics=metrics, sample_time=source_time)
+                        else:
+                            decision = evaluate_prepared(
+                                prepared, gate=frame_gate, last_fen=last_fen,
+                                last_side=last_side,
+                                min_confidence=min_confidence, metrics=metrics)
                         action = decision.action
+                        if (use_consensus and action == 'submit'
+                                and decision.board is not None):
+                            # 与实时循环一致：引擎使用融合确认后的棋盘，
+                            # 不是可能仍含单个错误棋子的当前单帧。
+                            prepared = consensus_prepared(prepared, decision)
                         # 质量拒识的 PreparedDecision 只带原因、不带 FEN；
                         # 分析报告仍需要该帧检测出的原始 FEN，便于追查误识别。
                         row['fen'] = (

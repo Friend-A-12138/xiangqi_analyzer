@@ -99,6 +99,15 @@ DEFAULT_CONFIG = {
     'mumu_instance_index': 0,
     'think_time': 2000,
     'analysis_interval': 3,
+    'stability_policy': 'legacy',
+    'emulator_stable_frame_count': 2,
+    'stream_analysis_interval': 0.1,
+    'stream_consensus_window_sec': 0.5,
+    'stream_consensus_min_samples': 5,
+    'stream_consensus_min_cell_obs': 2,
+    'stream_consensus_max_occluded_cells': 10,
+    'stream_consensus_confirmations': 2,
+    'stream_consensus_min_support': 0.9,
     'frame_diff_threshold': 3.0,
     # 按输入源场景化的帧差阈值（模拟器静止画面 vs 实拍/视频抖动画面）
     # 键为 source_type；未配置的场景回退到上面的 frame_diff_threshold
@@ -136,6 +145,14 @@ PLAYER_SIDES = ('red', 'black', 'auto')
 # 参数取值范围（与 Web 设置页滑块保持一致）
 THINK_TIME_RANGE = (500, 10000)
 ANALYSIS_INTERVAL_RANGE = (1, 60)
+STABILITY_POLICIES = ('legacy', 'scene')
+STREAM_ANALYSIS_INTERVAL_RANGE = (0.05, 1.0)
+STREAM_CONSENSUS_WINDOW_RANGE = (0.1, 2.0)
+STREAM_CONSENSUS_MIN_SAMPLES_RANGE = (2, 30)
+STREAM_CONSENSUS_MIN_CELL_OBS_RANGE = (1, 30)
+STREAM_CONSENSUS_MAX_OCCLUDED_RANGE = (0, 90)
+STREAM_CONSENSUS_CONFIRMATION_RANGE = (1, 10)
+STREAM_CONSENSUS_SUPPORT_RANGE = (0.0, 1.0)
 MAX_USERS_RANGE = (1, 20)
 
 # 画面变化阈值（灰度均方差），0 表示不做跳过
@@ -321,6 +338,41 @@ def normalize_config(config: Dict[str, Any]) -> Dict[str, Any]:
     result['analysis_interval'] = _clamp_int(
         result['analysis_interval'], ANALYSIS_INTERVAL_RANGE,
         DEFAULT_CONFIG['analysis_interval'])
+    if result.get('stability_policy') not in STABILITY_POLICIES:
+        logger.warning(
+            f"不支持的稳定确认策略: {result.get('stability_policy')}，回退为 legacy")
+        result['stability_policy'] = 'legacy'
+    result['emulator_stable_frame_count'] = _clamp_int(
+        result.get('emulator_stable_frame_count'),
+        STABLE_FRAME_RANGE, DEFAULT_CONFIG['emulator_stable_frame_count'])
+    result['stream_analysis_interval'] = _clamp_float(
+        result.get('stream_analysis_interval'),
+        STREAM_ANALYSIS_INTERVAL_RANGE,
+        DEFAULT_CONFIG['stream_analysis_interval'])
+    result['stream_consensus_window_sec'] = _clamp_float(
+        result.get('stream_consensus_window_sec'),
+        STREAM_CONSENSUS_WINDOW_RANGE,
+        DEFAULT_CONFIG['stream_consensus_window_sec'])
+    result['stream_consensus_min_samples'] = _clamp_int(
+        result.get('stream_consensus_min_samples'),
+        STREAM_CONSENSUS_MIN_SAMPLES_RANGE,
+        DEFAULT_CONFIG['stream_consensus_min_samples'])
+    result['stream_consensus_min_cell_obs'] = _clamp_int(
+        result.get('stream_consensus_min_cell_obs'),
+        STREAM_CONSENSUS_MIN_CELL_OBS_RANGE,
+        DEFAULT_CONFIG['stream_consensus_min_cell_obs'])
+    result['stream_consensus_max_occluded_cells'] = _clamp_int(
+        result.get('stream_consensus_max_occluded_cells'),
+        STREAM_CONSENSUS_MAX_OCCLUDED_RANGE,
+        DEFAULT_CONFIG['stream_consensus_max_occluded_cells'])
+    result['stream_consensus_confirmations'] = _clamp_int(
+        result.get('stream_consensus_confirmations'),
+        STREAM_CONSENSUS_CONFIRMATION_RANGE,
+        DEFAULT_CONFIG['stream_consensus_confirmations'])
+    result['stream_consensus_min_support'] = _clamp_float(
+        result.get('stream_consensus_min_support'),
+        STREAM_CONSENSUS_SUPPORT_RANGE,
+        DEFAULT_CONFIG['stream_consensus_min_support'])
     result['max_users'] = _clamp_int(
         result['max_users'], MAX_USERS_RANGE, DEFAULT_CONFIG['max_users'])
     result['frame_diff_threshold'] = _clamp_float(
@@ -457,6 +509,27 @@ def frame_diff_threshold_for(config: Dict[str, Any]) -> float:
 
     try:
         return float(config.get('frame_diff_threshold', 3.0))
+    except (TypeError, ValueError):
+        return 3.0
+
+
+def analysis_interval_for_config(config: Dict[str, Any]) -> float:
+    """返回当前输入源实际使用的分析节拍（秒）。
+
+    分场景稳定性模式只把 RTMP/stream 改为短间隔；模拟器、屏幕和兼容
+    模式仍使用旧的 analysis_interval。配置通常已由 normalize_config 处理，
+    对测试/旧配置仍做安全回退。
+    """
+    source_type = str(config.get('source_type', 'file') or 'file')
+    if (str(config.get('stability_policy', 'legacy')) == 'scene'
+            and source_type == 'stream'):
+        try:
+            value = float(config.get('stream_analysis_interval', 0.1))
+        except (TypeError, ValueError):
+            value = 0.1
+        return max(0.05, min(1.0, value))
+    try:
+        return float(config.get('analysis_interval', 3))
     except (TypeError, ValueError):
         return 3.0
 

@@ -57,7 +57,28 @@
                 {% if warm.message %}<p class="mb-1 small text-warning">{{ warm.message }}</p>{% endif %}
                 <p class="mb-1 small">我方执子模式：{{ diag.player_side }}</p>
                 <p class="mb-1 small">输入源：{{ diag.frame_diff.source_type }}，场景帧差阈值：{{ diag.frame_diff.threshold }}</p>
-                <p class="mb-1 small">稳定帧闸门：连续 {{ diag.gate.stable_frame_count }} 帧一致才提交引擎，最低置信度 {{ diag.gate.min_confidence }}</p>
+                <p class="mb-1 small">
+                    稳定确认策略：{{ diag.stability.policy }}
+                    {% if diag.stability.mode == 'consensus' %}
+                    （RTMP 短窗逐格融合）：采样间隔 {{ diag.stability.analysis_interval }} 秒，
+                    窗口 {{ diag.stability.gate.window_sec }} 秒、至少 {{ diag.stability.gate.min_samples }} 个样本、
+                    逐格至少 {{ diag.stability.gate.min_cell_obs }} 次观测、遮挡不超过 {{ diag.stability.gate.max_occluded_cells }} 格、
+                    连续确认 {{ diag.stability.gate.confirmations }} 次、逐格平均支持度 ≥ {{ diag.stability.gate.min_support }}
+                    {% else %}
+                    （连续 {{ diag.gate.stable_frame_count }} 帧 FEN 一致才提交引擎），
+                    分析间隔 {{ diag.stability.analysis_interval }} 秒，最低置信度 {{ diag.gate.min_confidence }}
+                    {% endif %}
+                </p>
+                {% if diag.stability.mode == 'consensus' %}
+                <p class="mb-1 small">
+                    当前短窗：{{ diag.stability.gate.samples_in_window }}/{{ diag.stability.gate.min_samples }} 个样本，
+                    覆盖 {{ diag.stability.gate.covered_sec }} 秒 ·
+                    逐格平均支持度 {{ diag.stability.gate.support_avg if diag.stability.gate.support_avg is not none else '-' }} ·
+                    逐格最低支持度 {{ diag.stability.gate.support_min if diag.stability.gate.support_min is not none else '-' }} ·
+                    候选连续确认 {{ diag.stability.gate.streak }}/{{ diag.stability.gate.confirmations }}
+                    {% if diag.stability.gate.reason %} · {{ diag.stability.gate.reason }}{% endif %}
+                </p>
+                {% endif %}
                 <p class="mb-1 small">界面保护：{{ diag.ui.label }}
                     {% if diag.ui.blocked %}<span class="badge bg-warning text-dark">暂停中</span>{% else %}<span class="badge bg-success">正常</span>{% endif %}
                     （累计拦截 {{ diag.ui.blocked_frames }} 帧{% if diag.ui.matched %}，来源 {{ diag.ui.matched }}{% endif %}）</p>
@@ -88,7 +109,7 @@
     </div>
     <div class="col-lg-6">
         <div class="card h-100">
-            <div class="card-header"><h5 class="mb-0"><i class="bi bi-shield-check"></i> 稳定帧闸门</h5></div>
+            <div class="card-header"><h5 class="mb-0"><i class="bi bi-shield-check"></i> 稳定帧闸门（{{ diag.stability.mode }}）</h5></div>
             <div class="card-body">
                 <p class="mb-1"><strong>稳定通过率：</strong>
                     <span class="fs-4">{{ '%.1f'|format(diag.gate.pass_rate * 100) }}%</span>
@@ -110,6 +131,19 @@
                     自动下棋等待对手时忽略过渡局面：{{ diag.gate.auto_transient_rejected }} 次 ·
                     搜索完成时局面变化并丢弃过期推荐：{{ diag.gate.auto_stale_result_discarded }} 次
                 </p>
+                {% if diag.stability.mode == 'consensus' %}
+                <p class="mb-0 mt-2 small">
+                    短窗样本计入：{{ diag.gate.consensus_samples_used }} 次 ·
+                    合法融合候选：{{ diag.gate.consensus_candidates }} 次 ·
+                    支持度不足拒绝：{{ diag.gate.consensus_support_rejected }} 次 ·
+                    连续确认输出：{{ diag.gate.consensus_confirmed }} 次
+                </p>
+                <p class="mb-0 mt-1 small text-muted">
+                    短窗模式中，单帧遮挡、低置信度或单帧 FEN 非法不会整帧拒识；
+                    被遮挡格按缺失处理，只有融合后的合法 FEN、逐格支持度达标且连续确认后才提交引擎。
+                    上方“拒识”计数只表示兼容/连续确认模式下的整帧拒绝。
+                </p>
+                {% endif %}
             </div>
         </div>
     </div>
