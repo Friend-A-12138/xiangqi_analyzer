@@ -6,7 +6,8 @@ import cv2
 import numpy as np
 
 import web.app as webapp
-from src.ui_state import UiState, UiStateDetector
+from src.ui_state import (UiState, UiStateDetector,
+                          should_check_generic_overlay)
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = ROOT / 'assets' / 'ui_templates'
@@ -97,6 +98,22 @@ def test_ui_state_detector_generic_modal_and_extension_template(tmp_path):
     result = custom_detector.detect(_frame_with_template('settlement_3d.png'))
     assert result.state == 'blocking'
     assert result.matched == 'blocking_custom.png'
+
+
+def test_generic_overlay_can_be_disabled_per_call_for_stream_frames():
+    """通用遮罩只适合 UI 输入；stream 源可跳过它而保留模板匹配。"""
+    assert should_check_generic_overlay('stream') is False
+    assert should_check_generic_overlay('emulator') is True
+    assert should_check_generic_overlay('screen') is True
+
+    detector = UiStateDetector()
+    assert detector.detect(_modal_frame()).matched == 'overlay'
+    assert detector.detect(_modal_frame(), overlay_check=False).state == 'playing'
+
+    # 跳过通用遮罩不等于关闭界面保护：结算页模板仍然必须命中。
+    result_frame = _frame_with_template('result_play_again.png')
+    blocked = detector.detect(result_frame, overlay_check=False)
+    assert blocked.state == 'result' and blocked.matched == 'result_play_again.png'
 
 
 def _setup_web(tmp_path, **overrides):
@@ -254,3 +271,23 @@ def test_ui_state_diagnostics_and_status_show_blocked_page(
     assert '界面保护' in page and '结算/结果页' in page
     index = client.get('/').get_data(as_text=True)
     assert 'ui-guard-alert' in index and "socket.on('ui_state'" in index
+
+
+def test_web_ui_guard_skips_generic_overlay_for_stream_but_keeps_templates(
+        tmp_path, monkeypatch):
+    """实时循环按输入源选择通用遮罩：RTMP 不误拦实物棋盘，结算模板仍生效。"""
+    _setup_web(tmp_path, source_type='emulator')
+    emulator_modal = webapp._update_ui_state(_modal_frame())
+    assert emulator_modal.blocked is True
+    assert emulator_modal.matched == 'overlay'
+
+    monkeypatch.setitem(webapp.analysis_config, 'source_type', 'stream')
+    stream_modal = webapp._update_ui_state(_modal_frame())
+    assert stream_modal.state == 'playing'
+    assert stream_modal.blocked is False
+
+    result_frame = _frame_with_template('result_play_again.png')
+    stream_result = webapp._update_ui_state(result_frame)
+    assert stream_result.state == 'result'
+    assert stream_result.blocked is True
+    assert stream_result.matched == 'result_play_again.png'

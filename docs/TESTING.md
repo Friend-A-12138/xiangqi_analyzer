@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-02，pytest 收集 **333** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-02，pytest 收集 **335** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,7 +93,7 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**333 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**335 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
 - 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 35；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 34；J MuMu IPC 增强控制 18。
 
@@ -119,7 +119,7 @@ python tests/test_debug.py --interactive
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **333** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **335** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -131,7 +131,7 @@ python tests/test_debug.py --interactive
 | F | 实时分析链路、去重与运行状态 | 49 |
 | G | 诊断、指标、日志与离线回放 | 42 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
-| I | 模拟器自动下棋 | 34 |
+| I | 模拟器自动下棋 | 36 |
 | J | MuMu IPC 增强控制 | 18 |
 
 ### A. 配置、用户与设置持久化（36 个）
@@ -627,7 +627,7 @@ python tests/test_debug.py --interactive
 | `test_record_with_retries_keeps_partial_segments_and_stops_at_target` | 提前断流保留分段，累计有效媒体达到目标后停止并写出 manifest |
 | `test_rtmp_replay_saves_failure_frames_and_indices` | 真实判定链路回放：四类失败各存原帧、索引/CSV/报告正确，质量拒识保留检测 FEN |
 | `test_rtmp_replay_frame_diff_skips_unchanged_frames` | 动态 ROI 帧差生效，后续相同帧跳过检测且不提交引擎 |
-| `test_rtmp_replay_ui_guard_blocks_before_detection` | 界面保护命中时保存拦截帧但不调用检测器，也不算棋盘识别失败 |
+| `test_rtmp_replay_ui_guard_blocks_before_detection` | 界面保护命中时保存拦截帧但不调用检测器，也不算棋盘识别失败；RTMP 回放默认只启用模板、关闭通用遮罩 |
 | `test_rtmp_replay_reads_segments_from_recording_manifest` | 只传 recording.json 时按分段顺序读取，并用每段开始时间计算近似绝对时间 |
 
 ### H. Web 接口、页面与可选真实模型端到端（18 个）
@@ -662,7 +662,7 @@ python tests/test_debug.py --interactive
 | `test_upload_original_image_auto_infers_red` | 原图（红方在下）+ auto → 仍判红 |
 | `test_upload_rotated_image_explicit_sides_unchanged` | 显式 red/black 行为不变：black → 黑在下按黑走；red → 红在下按红走 |
 
-### I. 模拟器自动下棋（34 个）
+### I. 模拟器自动下棋（36 个）
 
 验证自动下棋的坐标换算、点击执行、安全边界、对手回合抑制、提交前拦截确认性重搜、界面状态保护、整局局面历史与变招、多候选过滤和分析循环节拍；默认配置关闭，鼠标点击通过注入替身验证，不移动真实鼠标。
 
@@ -693,12 +693,14 @@ python tests/test_debug.py --interactive
 | `test_new_game_initial_position_resets_stale_wait_state` | 标准初始局面复位上一盘残留的预期局面/执子/箭头；执黑时初始局面去重不搜索、红方单步回应后才 submit；执红时直接 submit；当前局刚在初始局面点击的预期局面保留，初始局面去重、己方落子后确认跳过。 |
 | `test_analysis_loop_recovers_from_stale_state_on_new_game` | 真实 analysis_loop 从上一盘残留预期状态恢复：新局初始局面（执黑）不搜索，红方首着后搜索并点击，预期状态更新为黑方落子后的局面。 |
 
-#### `tests/test_ui_state.py`（5 个）
+#### `tests/test_ui_state.py`（7 个）
 
 | 用例 | 用途 |
 |---|---|
 | `test_ui_state_detector_matches_templates_and_keeps_playing_for_normal_frame` | 765 宽与 1080×1920 缩放帧都能匹配结果页/3D 结算/断线模板；空白或正常对局帧保持 playing，关闭检测器不拦截。 |
 | `test_ui_state_detector_generic_modal_and_extension_template` | 中央大面板可识别为阻塞遮罩；blocking_*.png 扩展模板自动加载。 |
+| `test_generic_overlay_can_be_disabled_per_call_for_stream_frames` | 通用遮罩可按调用跳过，stream 判定为关闭而模拟器/屏幕保持开启；关闭通用遮罩后结果页模板仍能命中。 |
+| `test_web_ui_guard_skips_generic_overlay_for_stream_but_keeps_templates` | 实时循环按 source_type 动态选择：stream 中通用遮罩不再误拦中央矩形，结算页模板仍暂停分析。 |
 | `test_analysis_loop_blocks_ui_state_and_resumes_after_playing` | 真实分析循环遇到结果页帧不检测/不提交引擎并累计拦截帧数，恢复对局后重新分析。 |
 | `test_auto_play_fresh_check_rejects_ui_blocked_frame` | 点击前复核发现结果页时直接拒绝自动点击、不再检测棋盘。 |
 | `test_ui_state_diagnostics_and_status_show_blocked_page` | 诊断接口、状态接口、首页与诊断页显示界面保护状态/原因和拦截帧数。 |

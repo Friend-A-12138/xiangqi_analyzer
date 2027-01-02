@@ -4,7 +4,10 @@
 
 - 专用模板：用少量不含用户信息的界面截图区域做多尺度模板匹配；
 - 通用遮罩：检测位于画面中央、面积较大且接近矩形的面板（弹窗、菜单、
-  结算画面等），作为未内置模板的阻塞界面兜底；
+  结算画面等），仅用于模拟器/桌面屏幕等 UI 输入，作为未内置模板的阻塞
+  界面兜底。RTMP/眼镜 stream 输入不启用该启发式：眼镜可能拍摄实物棋盘，
+  棋盘本身也是中央矩形，启用会把棋盘误判成弹窗；stream 仍保留固定模板和
+  ``blocking_*.png`` 扩展模板；
 - 未命中时返回 ``playing``，不影响正常对局。
 
 模板放在 ``assets/ui_templates``；可以按 ``blocking_*.png`` 增加自定义阻塞
@@ -43,6 +46,17 @@ _PREFIX_STATES = (
     ('disconnect_', 'disconnect'),
     ('blocking_', 'blocking'),
 )
+
+
+def should_check_generic_overlay(source_type) -> bool:
+    """是否对该输入源启用通用居中面板遮罩。
+
+    通用遮罩依赖“中央大矩形近似 UI 面板”的假设，对真实相机画面不成立：
+    眼镜 RTMP 中的实物棋盘/折叠棋盘也经常是中央矩形，会被误判为阻塞弹窗。
+    因此 stream 输入只保留固定/扩展模板匹配，模板仍能识别结算页、3D 结算、
+    断线和 ``blocking_*.png`` 弹窗；模拟器、屏幕等 UI 输入继续使用兜底遮罩。
+    """
+    return str(source_type or '').strip().lower() != 'stream'
 
 # 通用遮罩检测参数（在 765 宽参考画面上）
 _OVERLAY_MIN_AREA_RATIO = 0.025
@@ -261,8 +275,15 @@ class UiStateDetector:
             }
         return None
 
-    def detect(self, frame) -> UiState:
-        """识别一帧的界面状态；未命中时返回 playing。"""
+    def detect(self, frame, overlay_check: Optional[bool] = None) -> UiState:
+        """识别一帧的界面状态；未命中时返回 playing。
+
+        Args:
+            frame: BGR/灰度输入帧
+            overlay_check: 仅本次调用是否启用通用居中面板兜底；None 表示使用
+                实例的 ``overlay_check``。实时循环按输入源传入，
+                ``stream`` 为 False（只做模板），其它 UI 输入为 True。
+        """
         if not self.enabled:
             return UiState()
         gray = _normalize_gray(frame)
@@ -283,7 +304,9 @@ class UiStateDetector:
         if matched is not None:
             return matched
 
-        if self.overlay_check:
+        use_overlay = self.overlay_check if overlay_check is None else bool(
+            overlay_check)
+        if use_overlay:
             overlay = self._find_overlay(gray)
             if overlay is not None:
                 # 置信度使用矩形度，诊断里可据此判断遮罩匹配质量

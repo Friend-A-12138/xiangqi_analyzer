@@ -61,7 +61,7 @@
 
 | 项目 | 结果 |
 |---|---|
-| `python -m pytest` | **333 passed** |
+| `python -m pytest` | **335 passed** |
 | `python test_system.py` | **8/8** |
 | GPU provider 实测 | 会话 provider 为 `['CUDAExecutionProvider','CPUExecutionProvider']` |
 | GPU 加速 | CPU 0.216s → GPU 0.028s（约 7.8×），首次推理 11.9s |
@@ -77,4 +77,4 @@
 - 同列超过 5 个同种棋子属于规则外，记谱返回原因而非猜测；
 - 会话保存在内存，重启后需重新登录（账号本身持久化）；
 - 角色权限未分级，所有登录用户权限相同。
-- 界面识别使用内置截图模板 + 通用居中面板检测；未覆盖的外观/按钮需补充 `assets/ui_templates/blocking_*.png` 或依赖通用检测；真实 RTMP 录制、失败帧和眼镜视角识别率排查仍待 issue #2 T04。
+- 界面识别使用内置截图模板；模拟器/屏幕等 UI 输入另有通用居中面板检测兜底，RTMP/眼镜 `stream` 输入只用模板（避免把实物棋盘误判成弹窗）。未覆盖的外观/按钮需补充 `assets/ui_templates/blocking_*.png`。T04 的真实 RTMP 录制、回放与失败帧排查已完成，后续识别率事项见 issue #4。

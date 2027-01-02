@@ -426,7 +426,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，333 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，335 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -471,6 +471,7 @@ python tests/test_debug.py --interactive
 - **帧差分命中率**：`frame_diff_changed / frame_diff_checked`（触发分析的比例）与跳过率；
 - **稳定帧闸门**：稳定通过率 `gate_passed / gate_checked`（通过稳定检查，包含随后被 FEN 去重跳过的帧）、去重跳过 `fen_dedup_skipped`、自动拦截己方确认局面 `auto_own_move_skipped`、等待对手时忽略过渡局面 `auto_transient_rejected`、搜索完成时丢弃过期推荐 `auto_stale_result_discarded`、实际提交引擎 `engine_submitted`（在调用引擎前单独累计，不含自动拦截/过渡忽略），以及等待稳定、三类拒识次数；
 - **界面保护与变招**：界面保护当前状态/命中来源/累计拦截帧数；变招开关、阈值、局面记录、重复局面、触发/替代着/实际点击/无替代暂停/悔棋清空历史次数；
+- **RTMP/眼镜界面保护**：`stream` 输入只使用固定/扩展界面模板，不启用通用居中矩形遮罩，避免把眼镜视角里的实物棋盘误判成阻塞弹窗；模拟器/屏幕输入仍保留通用遮罩兜底；
 - 启动预热状态（进行中/成功/失败原因）与当前去抖阈值配置。
 
 数据保存在进程内存，重启清零；页面每 5 秒自动刷新。`/api/diagnostics` 返回同样的 JSON（需登录）。

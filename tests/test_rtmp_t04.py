@@ -307,8 +307,10 @@ def test_rtmp_replay_ui_guard_blocks_before_detection(
         tmp_path, monkeypatch):
     """界面保护命中时保存拦截帧但不调用检测器，也不算棋盘识别失败。"""
     class FakeUiDetector:
+        seen_kwargs = []
+
         def __init__(self, *args, **kwargs):
-            pass
+            type(self).seen_kwargs.append(kwargs)
 
         def detect(self, frame):
             return UiState(
@@ -332,6 +334,9 @@ def test_rtmp_replay_ui_guard_blocks_before_detection(
     assert not list((output / 'failures').glob('*.jpg'))
     assert fake_class.instances[-1].prepare_calls == 0
     assert fake_class.instances[-1].engine_calls == 0
+    assert FakeUiDetector.seen_kwargs[-1]['enabled'] is True
+    # RTMP 回放与实时 stream 输入一致：模板仍启用，通用矩形遮罩关闭。
+    assert FakeUiDetector.seen_kwargs[-1]['overlay_check'] is False
 
 
 def test_rtmp_replay_reads_segments_from_recording_manifest(

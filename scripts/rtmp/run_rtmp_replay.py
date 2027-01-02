@@ -356,6 +356,7 @@ def build_summary(rows, *, videos, config, counts, stages, args,
                 'max_frames': int(args.max_frames),
                 'sampled_frames': len(rows),
                 'ui_guard_enabled': not bool(args.no_ui_guard),
+                'ui_generic_overlay': False,
                 'frame_diff_enabled': not bool(args.no_frame_diff),
                 'frame_diff_threshold': (
                     args.frame_diff_threshold if args.frame_diff_threshold
@@ -483,6 +484,7 @@ def build_markdown(summary: dict) -> str:
         f"stable_frame_count={summary['config']['stable_frame_count']}，"
         f"min_confidence={summary['config']['min_confidence']}，"
         f"界面保护={'开启' if meta['sampling']['ui_guard_enabled'] else '关闭'}，"
+        f"通用遮罩={'关闭（RTMP 只用模板）' if not meta['sampling']['ui_generic_overlay'] else '开启'}，"
         f"帧差={'开启' if meta['sampling']['frame_diff_enabled'] else '关闭'}",
         '',
         '## 1. 样本概览',
@@ -853,7 +855,10 @@ def main(argv=None) -> int:
                 metrics.reset()
         provider = _provider_info(analyzer, config)
 
-        ui_detector = UiStateDetector(enabled=not args.no_ui_guard)
+        # 与实时 RTMP/眼镜输入一致：只使用固定/扩展模板；通用居中矩形启发式
+        # 会把实物棋盘误判为阻塞弹窗，因此默认关闭（模板仍启用）。
+        ui_detector = UiStateDetector(
+            enabled=not args.no_ui_guard, overlay_check=False)
         min_confidence = config.get('min_confidence', 0.5)
         threshold = args.frame_diff_threshold
         if threshold is None:

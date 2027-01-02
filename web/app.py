@@ -38,7 +38,8 @@ from src.voice_output import build_voice_text
 from src.auto_player import (EmulatorAutoPlayer, board_after_move,
                              board_to_fen, is_initial_position,
                              is_opponent_reply)
-from src.ui_state import UiState, UiStateDetector
+from src.ui_state import (UiState, UiStateDetector,
+                          should_check_generic_overlay)
 from src.variation import VariationTracker, DEFAULT_VARIATION_MULTIPV
 from src.mumu_ipc import (CONTROL_MODE_MUMU_IPC, MuMuIpcController,
                           check_mumu_ipc)
@@ -1423,10 +1424,17 @@ def _get_ui_state_detector() -> UiStateDetector:
 
 
 def _update_ui_state(frame) -> UiState:
-    """识别当前帧界面状态，并在状态变化时日志/SocketIO 通知。"""
+    """识别当前帧界面状态，并在状态变化时日志/SocketIO 通知。
+
+    RTMP/眼镜等 stream 输入只使用固定/扩展模板，不运行通用居中面板遮罩：
+    实物棋盘本身就是中央矩形，通用遮罩会把对局画面误判成阻塞弹窗。
+    """
     global ui_state, ui_state_label, ui_state_matched
     try:
-        result = _get_ui_state_detector().detect(frame)
+        result = _get_ui_state_detector().detect(
+            frame,
+            overlay_check=should_check_generic_overlay(
+                analysis_config.get('source_type')))
     except Exception as exc:
         logger.debug(f"界面状态识别失败: {exc}")
         result = UiState()
