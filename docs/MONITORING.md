@@ -109,4 +109,4 @@ CSV 每个采样一行，记录当时的累计计数和阶段均值；适合用�
 
 `scripts/replay/run_replay.py --realtime` 的 `summary.realtime_counts` 与监控脚本都调用 `src/monitoring.py::build_monitor_counts`：`detections`、`detect_success_rate`、`gate_rejected_*`、`gate_passed`、`fen_dedup_skipped`、`engine_submitted` 等字段定义一致，可把回放结果与真实 RTMP 运行直接对比。
 
-> 当前只提供监控脚本与指标；真实 RTMP 录像回放、保存失败帧和“眼镜视角识别率”分析仍属于 issue #2 的 T04，需要实际录制样本后执行。
+实时监控负责观察断流/重连与实时链路计数；真实 RTMP 录像、失败原帧和离线识别率报告使用 [RTMP_REPLAY.md](RTMP_REPLAY.md) 中的录制/回放脚本。两边共用本文的计数口径，但采集故障与视觉识别失败要分开解读。

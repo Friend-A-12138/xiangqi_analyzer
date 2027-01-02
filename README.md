@@ -401,6 +401,7 @@ xiangqi_analyzer/
 │   ├── monitoring.py           # 监控脚本与回放共用的计数/比率汇总
 │   └── tunnel_service.py       # 内网穿透
 ├── scripts/monitor/            # 实时监控脚本（采样 /api/diagnostics）
+├── scripts/rtmp/               # RTMP 分段录制、回放检测、失败帧与识别率报告
 ├── web/
 │   ├── app.py                  # Flask 应用与接口
 │   └── templates/              # 页面模板
@@ -425,7 +426,7 @@ xiangqi_analyzer/
 # 系统完整性测试（模块导入/目录/路由）
 python test_system.py
 
-# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，326 个）
+# pytest 用例（配置/用户/序列化/记谱/箭头/队形/接口等，333 个）
 python -m pytest
 
 # Pikafish 引擎测试
@@ -484,6 +485,22 @@ python scripts/monitor/monitor.py --duration 60 --interval 2 \
 ```
 
 密码推荐通过环境变量 `XIANGQI_PASSWORD` 提供；`--duration 0` 可按 Ctrl+C 手动结束并仍生成汇总，`--once` 只取一次当前累计值。指标定义、输出结构与离线回放的口径一致性见 [docs/MONITORING.md](docs/MONITORING.md)。
+
+### 眼镜 RTMP 录制、回放与失败帧
+
+眼镜 RTMP 不稳定时，用分段重试录制并用真实检测模型回放，保存失败原帧、逐帧索引和识别率报告（issue #2 T04）：
+
+```bash
+python scripts/rtmp/record_rtmp.py --url rtmp://127.0.0.1:1935/live/xiangqi \
+  --out replay_sets/rtmp_20270102_1230 --duration 120 --attempts 8
+
+python scripts/rtmp/run_rtmp_replay.py \
+  --recording replay_sets/rtmp_20270102_1230/recording.json \
+  --config config/config.json \
+  --output replay_sets/rtmp_20270102_1230/analysis --every 1.0
+```
+
+录制器用 ffprobe 实际时长校验，能把断流/重连与视觉识别失败分开；回放输出 `report.md`、`summary.json`、`frames.jsonl`、`failure_index.csv` 和 `failures/` 原帧。真实相机画面与回放数据不入 git；录制/回放、失败分类与报告字段见 [docs/RTMP_REPLAY.md](docs/RTMP_REPLAY.md)。
 
 ## ✅ 已验证环境
 

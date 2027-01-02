@@ -1,7 +1,7 @@
 # 测试策略、测试方案与用例清单
 
 > 适用仓库：`xiangqi_analyzer`（`feature_round5`）
-> 文档基线：2027-01-02，pytest 收集 **326** 个用例，系统冒烟脚本 **8/8** 通过。
+> 文档基线：2027-01-02，pytest 收集 **333** 个用例，系统冒烟脚本 **8/8** 通过。
 > 维护约定：新增、删除或重命名 `tests/` 下的用例时，同步更新本文第 5 节、分类计数与 README 中的用例数。
 
 ## 1. 测试目标与质量门槛
@@ -93,7 +93,7 @@ python tests/test_debug.py --interactive
 
 ### 3.4 当前验证基线
 
-- `python -m pytest`：**326 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
+- `python -m pytest`：**333 passed**（本机环境；可选依赖不可用时对应项为 skipped，不计失败）。
 - `python test_system.py`：**8/8 passed**。
 - 分类计数（见第 5 节）：A 配置、用户与设置持久化 36；B 图像解码、检测器与模型运行时 31；C 棋盘朝向、执子推断与棋盘视图 36；D 记谱、棋盘渲染与语音播报 49；E 引擎 UCI、渐进输出与并发/超时 20；F 实时分析链路、去重与运行状态 49；G 诊断、指标、日志与离线回放 35；H Web 接口、页面与可选真实模型端到端 18；I 模拟器自动下棋 34；J MuMu IPC 增强控制 18。
 
@@ -119,7 +119,7 @@ python tests/test_debug.py --interactive
 
 ## 5. 用例分类与逐项清单
 
-以下清单由 pytest 实际收集结果生成，共 **326** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
+以下清单由 pytest 实际收集结果生成，共 **333** 个用例（参数化按展开后的 3 个节点分别列出）。用途来自测试 docstring/断言与本仓库约定；同一测试文件的用例放在一起，按功能域分类。
 
 | 分类 | 主题 | 用例数 |
 |---|---|---|
@@ -129,7 +129,7 @@ python tests/test_debug.py --interactive
 | D | 记谱、棋盘渲染与语音播报 | 49 |
 | E | 引擎 UCI、渐进输出与并发/超时 | 20 |
 | F | 实时分析链路、去重与运行状态 | 49 |
-| G | 诊断、指标、日志与离线回放 | 35 |
+| G | 诊断、指标、日志与离线回放 | 42 |
 | H | Web 接口、页面与可选真实模型端到端 | 18 |
 | I | 模拟器自动下棋 | 34 |
 | J | MuMu IPC 增强控制 | 18 |
@@ -544,9 +544,9 @@ python tests/test_debug.py --interactive
 | `test_analyze_image_disables_video_side_history` | 独立图片入口显式关闭连续帧执子历史 |
 | `test_start_analysis_resets_side_history` | 重新开始实时分析时丢弃上一轮连续视频的执子防抖历史 |
 
-### G. 诊断、指标、日志与离线回放（35 个）
+### G. 诊断、指标、日志与离线回放（42 个）
 
-验证分段计时/计数器与诊断 API/页面、引擎实际提交与失败计数、监控窗口统计与脚本输出、RTMP 重连计数、日志敏感信息脱敏、回放帧读取/耗时汇总，以及实时链路回放与 Web 循环的计数一致性。
+验证分段计时/计数器与诊断 API/页面、引擎实际提交与失败计数、监控窗口统计与脚本输出、RTMP 分段录制/真实时长校验、RTMP 重连计数、失败帧与识别率报告、日志敏感信息脱敏、回放帧读取/耗时汇总，以及实时链路回放与 Web 循环的计数一致性。
 
 #### `tests/test_metrics.py`（5 个）
 
@@ -617,6 +617,18 @@ python tests/test_debug.py --interactive
 | `test_monitor_cli_once_writes_json_and_csv` | 监控脚本 --once 登录采样并写出 JSON/CSV 和终端汇总 |
 | `test_rtmp_reconnect_metrics` | RTMP 重连尝试/成功/失败写入统一 metrics 计数器 |
 | `test_analysis_loop_counts_engine_failures` | 引擎提交后返回 None 时记录 engine_failures |
+
+#### `tests/test_rtmp_t04.py`（7 个）
+
+| 用例 | 用途 |
+|---|---|
+| `test_redact_url_and_build_record_command` | 录制 manifest 脱敏用户名/密码/query 值；ffmpeg 默认只录视频并复制编码 |
+| `test_record_attempt_checks_real_duration_not_only_exit_code` | ffmpeg 退出码 0 但真实时长不足时判为 stream_error，达到目标才判 target_reached |
+| `test_record_with_retries_keeps_partial_segments_and_stops_at_target` | 提前断流保留分段，累计有效媒体达到目标后停止并写出 manifest |
+| `test_rtmp_replay_saves_failure_frames_and_indices` | 真实判定链路回放：四类失败各存原帧、索引/CSV/报告正确，质量拒识保留检测 FEN |
+| `test_rtmp_replay_frame_diff_skips_unchanged_frames` | 动态 ROI 帧差生效，后续相同帧跳过检测且不提交引擎 |
+| `test_rtmp_replay_ui_guard_blocks_before_detection` | 界面保护命中时保存拦截帧但不调用检测器，也不算棋盘识别失败 |
+| `test_rtmp_replay_reads_segments_from_recording_manifest` | 只传 recording.json 时按分段顺序读取，并用每段开始时间计算近似绝对时间 |
 
 ### H. Web 接口、页面与可选真实模型端到端（18 个）
 
@@ -808,7 +820,7 @@ python tests/test_debug.py --interactive
 
 - **真实引擎/模型端到端**：默认套件使用假进程和桩检测；可增加显式环境变量开关的 `Pikafish + ONNX` 端到端用例（真实开局、悔棋/换局、GPU/CPU provider）。
 - **浏览器 DOM/真实移动端**：`test_voice_wake_lock.py` 在 Node 中验证脚本事件与锁对象，尚未覆盖真实浏览器点击、语音权限弹窗、蓝牙音频路由与屏幕实际常亮；可用 Playwright/真机人工验收补充。
-- **真实视频流/模拟器**：已加入监控脚本和统一指标（`scripts/monitor/monitor.py`、`test_monitoring.py`），但测试仍用假帧/假流验证地址切换与重建；尚无真实 RTMP 录制回放、断线重连、模拟器窗口捕捉集成测试。眼镜视角识别率排查（含失败帧）仍待 issue #2 T04。
+- **真实视频流/模拟器**：已加入监控脚本、统一指标和 RTMP 分段录制/回放/失败帧脚本（`scripts/monitor/monitor.py`、`scripts/rtmp/`），T04 已用真实眼镜流完成一轮本地录制与失败帧排查；默认 pytest 仍用假帧/假视频验证地址切换、重建、报告计数与重试逻辑，长时间真实 RTMP 稳定性与自动断线重连集成测试仍属后续加固。
 - **自动下棋真实窗口**：自动下棋的坐标和回合逻辑通过假窗口/注入 clicker 验证；已在真实 MuMu 上做过手工观察（点击前复核、新局复位、MuMu IPC 等），但鼠标、DPI 缩放、窗口焦点和点击生效时延的自动化端到端验收仍待补强。
 - **性能回归**：已有回放 runner 与阶段耗时/计数输出，但未设置硬件相关的 CI 性能阈值；建议固定硬件和回放集，对 `--realtime` 的 `detect_ms`/`engine_ms`/跳过率做趋势对比。
 - **覆盖率与静态质量**：未配置 pytest-cov/ruff 门禁；可先引入 `pytest-cov` 生成报告，重点关注实时循环、异常分支和浏览器脚本的遗漏路径。

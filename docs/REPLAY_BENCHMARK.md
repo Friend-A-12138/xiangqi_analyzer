@@ -89,3 +89,19 @@ python scripts/replay/run_replay.py --set replay_sets/emulator_20261229 --detect
 2. 先跑基线 JSON（如 `out/baseline_emulator.json`、`out/baseline_phone.json`）；
 3. 之后每项优化（局部 ROI 差分、稳定帧闸门等）完成后用**同一组**命令重跑并对比 `summary`；逐帧/逐局优化效果可用 `--realtime` 对照 `realtime_counts` 中的检测、拒识、去重与引擎提交次数；
 4. 对比时同时关注 `detect_ms` 是否上升（识别负担）与 `wall_ms` 是否下降（跳过浪费的检测/引擎）。
+
+## RTMP 录像专项回放
+
+真实眼镜 RTMP 不能只当成静态图片集：流会断、画面有双手/角度变化，还需要把采集故障与视觉识别失败分开。使用 T04 专用脚本：
+
+```bash
+python scripts/rtmp/record_rtmp.py --url rtmp://127.0.0.1:1935/live/xiangqi \
+  --out replay_sets/rtmp_20270102_1230 --duration 120 --attempts 8
+
+python scripts/rtmp/run_rtmp_replay.py \
+  --recording replay_sets/rtmp_20270102_1230/recording.json \
+  --config config/config.json --output replay_sets/rtmp_20270102_1230/analysis \
+  --every 1.0 --think-time 2000
+```
+
+录制器按实际媒体时长判断是否提前断流并自动分段重试；回放器走与实时循环相同的界面保护、帧差、质量/FEN、稳定闸门和去重流程，输出逐帧索引、失败原帧与识别率报告。失败原因定义、产物字段和解读边界见 [RTMP_REPLAY.md](RTMP_REPLAY.md)。

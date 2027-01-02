@@ -157,7 +157,7 @@ python scripts/monitor/monitor.py --duration 0 --interval 2
 
 ```bash
 python test_system.py          # 系统完整性
-python -m pytest               # 326 个单元/接口用例
+python -m pytest               # 333 个单元/接口用例
 python tests/test_pikafish.py <引擎路径>
 python tests/test_debug.py --interactive
 ```

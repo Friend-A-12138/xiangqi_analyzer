@@ -44,6 +44,7 @@ xiangqi_analyzer/
 ├── config/                       # config.json / config.example.json / users.json
 ├── tests/                        # pytest 用例 + 调试脚本
 ├── scripts/monitor/              # /api/diagnostics 采样与报告脚本
+├── scripts/rtmp/                 # RTMP 分段录制、回放检测、失败帧与识别率报告
 └── logs/                         # 运行日志
 ```
 
@@ -90,7 +91,7 @@ xiangqi_analyzer/
 
 ## 🧪 测试结构
 
-- `tests/`：pytest 套件（当前收集 326 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制 10 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
+- `tests/`：pytest 套件（当前收集 333 个用例），按配置持久化、图像/检测、朝向执子、记谱语音、引擎、实时链路、诊断回放、Web/端到端、模拟器自动下棋、MuMu IPC 增强控制 10 类组织；另有 `conftest.py` 提供路径与临时配置 fixture。
 - `test_system.py`：独立系统冒烟（模块、目录/文件、类与路由、依赖版本，共 8 项）。
 - `tests/test_debug.py`、`tests/test_pikafish.py`：脚本式调试/真实引擎检查，默认被 `pytest.ini` 排除，需手动运行。
 - 完整测试策略、测试方案、测试点、10 类用例逐项用途与 issue 回归映射见 [TESTING.md](TESTING.md)。
